@@ -30,27 +30,38 @@ async function handleLogin() {
 </script>
 
 <template>
-  <main style="max-width: 380px; margin: 4rem auto; font-family: sans-serif;">
-    <h1>Entrar no Web Chat</h1>
-    <form @submit.prevent="handleLogin" style="display: flex; flex-direction: column; gap: 0.75rem;">
-      <input
-        v-model="username"
-        type="text"
-        placeholder="Usuário"
-        required
-        style="padding: 0.6rem;"
-      />
-      <input
-        v-model="password"
-        type="password"
-        placeholder="Senha"
-        required
-        style="padding: 0.6rem;"
-      />
-      <button type="submit" :disabled="loading" style="padding: 0.65rem; cursor: pointer;">
-        {{ loading ? "Entrando..." : "Entrar" }}
-      </button>
-      <p v-if="errorMsg" style="color: #c62828; margin: 0;">{{ errorMsg }}</p>
-    </form>
+  <main class="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+      <h1 class="text-2xl font-bold text-slate-800 mb-1">Entrar no Web Chat</h1>
+      <p class="text-sm text-slate-500 mb-5">Acesse sua conta para conversar em tempo real.</p>
+
+      <form @submit.prevent="handleLogin" class="flex flex-col gap-3">
+        <input
+          v-model="username"
+          type="text"
+          placeholder="Usuário"
+          required
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <input
+          v-model="password"
+          type="password"
+          placeholder="Senha"
+          required
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <button
+          type="submit"
+          :disabled="loading"
+          class="mt-1 w-full rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-medium py-2 text-sm transition cursor-pointer"
+        >
+          {{ loading ? "Entrando..." : "Entrar" }}
+        </button>
+
+        <p v-if="errorMsg" class="text-sm text-red-600 mt-1">
+          {{ errorMsg }}
+        </p>
+      </form>
+    </div>
   </main>
 </template>

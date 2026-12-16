@@ -47,8 +47,7 @@ function closeSocket() {
 }
 
 function scheduleReconnect(roomId) {
-  if (manualClose || !activeRoom.value || activeRoom.value.id !== roomId)
-    return;
+  if (manualClose || !activeRoom.value || activeRoom.value.id !== roomId) return;
   clearReconnectTimer();
 
   const delay = Math.min(1000 * 2 ** reconnectAttempts, 10000);
@@ -61,9 +60,11 @@ function scheduleReconnect(roomId) {
 }
 
 function isParticipant(room) {
-  return (room.participants || []).some(
-    (p) => p.username === currentUser.value,
-  );
+  return (room.participants || []).some((p) => p.username === currentUser.value);
+}
+
+function isOwnMessage(msg) {
+  return msg.sender?.username === currentUser.value;
 }
 
 async function fetchRooms() {
@@ -126,9 +127,7 @@ async function connectWebSocket(roomId) {
     await scrollToBottom();
   };
 
-  socket.onerror = () => {
-    // O evento onclose será disparado logo em seguida
-  };
+  socket.onerror = () => {};
 
   socket.onclose = (event) => {
     if (manualClose) {
@@ -186,174 +185,144 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   closeSocket();
 });
-
-function isOwnMessage(msg) {
-  return msg.sender?.username === currentUser.value;
-}
 </script>
 
 <template>
-  <div style="display: flex; height: 100vh; font-family: sans-serif">
-    <aside
-      style="
-        width: 300px;
-        border-right: 1px solid #ddd;
-        padding: 1rem;
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-      "
-    >
-      <div
-        style="
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        "
-      >
-        <strong>{{ currentUser }}</strong>
-        <button @click="logout" style="cursor: pointer">Sair</button>
+  <div class="flex h-screen bg-slate-100 text-slate-800">
+    <!-- Barra lateral de salas -->
+    <aside class="w-80 bg-white border-r border-slate-200 p-4 flex flex-col gap-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+          <strong class="text-sm font-semibold">{{ currentUser }}</strong>
+        </div>
+        <button
+          @click="logout"
+          class="text-xs px-2.5 py-1 rounded-md border border-slate-300 hover:bg-slate-50 transition cursor-pointer"
+        >
+          Sair
+        </button>
       </div>
 
-      <form @submit.prevent="createRoom" style="display: flex; gap: 0.4rem">
+      <form @submit.prevent="createRoom" class="flex gap-2">
         <input
           v-model="newRoomName"
           type="text"
           placeholder="Nova sala..."
-          style="flex: 1; padding: 0.45rem"
+          class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
-        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer">
+        <button
+          type="submit"
+          class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer"
+        >
           +
         </button>
       </form>
 
-      <form @submit.prevent="joinRoomById" style="display: flex; gap: 0.4rem">
+      <form @submit.prevent="joinRoomById" class="flex gap-2">
         <input
           v-model="joinRoomId"
           type="number"
           min="1"
           placeholder="ID da sala..."
-          style="flex: 1; padding: 0.45rem"
+          class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
-        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer">
+        <button
+          type="submit"
+          class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition cursor-pointer"
+        >
           Entrar
         </button>
       </form>
-      <p
-        v-if="joinError"
-        style="color: #c62828; margin: -0.5rem 0 0; font-size: 0.85rem"
-      >
+      <p v-if="joinError" class="text-xs text-red-600 -mt-2">
         {{ joinError }}
       </p>
 
-      <div
-        style="
-          display: flex;
-          flex-direction: column;
-          gap: 0.35rem;
-          overflow-y: auto;
-        "
-      >
+      <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1">
         <button
           v-for="room in rooms"
           :key="room.id"
           @click="selectRoom(room)"
-          :style="{
-            textAlign: 'left',
-            padding: '0.6rem',
-            cursor: 'pointer',
-            background: activeRoom?.id === room.id ? '#e3f2fd' : '#f7f7f7',
-            border: '1px solid #ddd',
-          }"
+          :class="[
+            'text-left p-2.5 rounded-lg border transition cursor-pointer',
+            activeRoom?.id === room.id
+              ? 'bg-blue-50 border-blue-300 text-blue-950'
+              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
+          ]"
         >
-          <div>
-            <strong>#{{ room.id }}</strong> — {{ room.name }}
+          <div class="text-sm font-medium truncate">
+            <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
           </div>
-          <small style="color: #555">
+          <div class="text-xs text-slate-500 mt-0.5">
             {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
-          </small>
+          </div>
         </button>
       </div>
     </aside>
 
-    <section
-      style="flex: 1; display: flex; flex-direction: column; padding: 1rem"
-    >
+    <!-- Área principal de mensagens -->
+    <section class="flex-1 flex flex-col bg-slate-50">
       <template v-if="activeRoom">
-        <header
-          style="
-            border-bottom: 1px solid #ddd;
-            padding-bottom: 0.6rem;
-            display: flex;
-            justify-content: space-between;
-          "
-        >
-          <h2 style="margin: 0">
-            #{{ activeRoom.id }} — {{ activeRoom.name }}
+        <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between">
+          <h2 class="text-base font-semibold text-slate-800">
+            <span class="text-slate-400">#{{ activeRoom.id }}</span> — {{ activeRoom.name }}
           </h2>
-          <small>WS: {{ wsStatus }}</small>
+          <span
+            :class="[
+              'text-xs font-medium px-2.5 py-1 rounded-full',
+              wsStatus === 'conectado'
+                ? 'bg-emerald-100 text-emerald-700'
+                : 'bg-amber-100 text-amber-800',
+            ]"
+          >
+            WS: {{ wsStatus }}
+          </span>
         </header>
 
         <div
           ref="messagesBox"
-          style="
-            flex: 1;
-            overflow-y: auto;
-            padding: 1rem 0;
-            display: flex;
-            flex-direction: column;
-            gap: 0.6rem;
-          "
+          class="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-2.5"
         >
           <div
             v-for="msg in messages"
             :key="msg.id"
-            :style="{
-              alignSelf: isOwnMessage(msg) ? 'flex-end' : 'flex-start',
-              padding: '0.55rem 0.8rem',
-              borderRadius: '8px',
-              background: isOwnMessage(msg) ? '#d1e7ff' : '#f1f3f5',
-              maxWidth: '70%',
-              textAlign: isOwnMessage(msg) ? 'right' : 'left',
-            }"
+            :class="[
+              'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs',
+              isOwnMessage(msg)
+                ? 'self-end bg-blue-600 text-white rounded-br-xs'
+                : 'self-start bg-white border border-slate-200 text-slate-800 rounded-bl-xs',
+            ]"
           >
-            <small
+            <div
               v-if="!isOwnMessage(msg)"
-              style="
-                display: block;
-                font-weight: bold;
-                margin-bottom: 0.2rem;
-                color: #333;
-              "
+              class="text-[11px] font-semibold text-slate-500 mb-0.5"
             >
               {{ msg.sender?.username }}
-            </small>
-            <span>{{ msg.content }}</span>
+            </div>
+            <div class="break-words">{{ msg.content }}</div>
           </div>
         </div>
 
         <form
           @submit.prevent="sendMessage"
-          style="
-            display: flex;
-            gap: 0.5rem;
-            border-top: 1px solid #ddd;
-            padding-top: 0.75rem;
-          "
+          class="bg-white border-t border-slate-200 px-6 py-3.5 flex gap-2"
         >
           <input
             v-model="newMessage"
             type="text"
             placeholder="Digite uma mensagem..."
-            style="flex: 1; padding: 0.6rem"
+            class="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          <button type="submit" style="padding: 0.6rem 1rem; cursor: pointer">
+          <button
+            type="submit"
+            class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer"
+          >
             Enviar
           </button>
         </form>
       </template>
 
-      <div v-else style="margin: auto; color: #666">
+      <div v-else class="m-auto text-sm text-slate-500">
         Crie, entre pelo ID ou selecione uma sala para começar a conversar.
       </div>
     </section>
