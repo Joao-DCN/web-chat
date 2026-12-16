@@ -47,7 +47,8 @@ function closeSocket() {
 }
 
 function scheduleReconnect(roomId) {
-  if (manualClose || !activeRoom.value || activeRoom.value.id !== roomId) return;
+  if (manualClose || !activeRoom.value || activeRoom.value.id !== roomId)
+    return;
   clearReconnectTimer();
 
   const delay = Math.min(1000 * 2 ** reconnectAttempts, 10000);
@@ -60,7 +61,9 @@ function scheduleReconnect(roomId) {
 }
 
 function isParticipant(room) {
-  return (room.participants || []).some((p) => p.username === currentUser.value);
+  return (room.participants || []).some(
+    (p) => p.username === currentUser.value,
+  );
 }
 
 async function fetchRooms() {
@@ -183,41 +186,74 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   closeSocket();
 });
+
+function isOwnMessage(msg) {
+  return msg.sender?.username === currentUser.value;
+}
 </script>
 
 <template>
-  <div style="display: flex; height: 100vh; font-family: sans-serif;">
-    <aside style="width: 300px; border-right: 1px solid #ddd; padding: 1rem; display: flex; flex-direction: column; gap: 1rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
+  <div style="display: flex; height: 100vh; font-family: sans-serif">
+    <aside
+      style="
+        width: 300px;
+        border-right: 1px solid #ddd;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      "
+    >
+      <div
+        style="
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        "
+      >
         <strong>{{ currentUser }}</strong>
-        <button @click="logout" style="cursor: pointer;">Sair</button>
+        <button @click="logout" style="cursor: pointer">Sair</button>
       </div>
 
-      <form @submit.prevent="createRoom" style="display: flex; gap: 0.4rem;">
+      <form @submit.prevent="createRoom" style="display: flex; gap: 0.4rem">
         <input
           v-model="newRoomName"
           type="text"
           placeholder="Nova sala..."
-          style="flex: 1; padding: 0.45rem;"
+          style="flex: 1; padding: 0.45rem"
         />
-        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer;">+</button>
+        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer">
+          +
+        </button>
       </form>
 
-      <form @submit.prevent="joinRoomById" style="display: flex; gap: 0.4rem;">
+      <form @submit.prevent="joinRoomById" style="display: flex; gap: 0.4rem">
         <input
           v-model="joinRoomId"
           type="number"
           min="1"
           placeholder="ID da sala..."
-          style="flex: 1; padding: 0.45rem;"
+          style="flex: 1; padding: 0.45rem"
         />
-        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer;">Entrar</button>
+        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer">
+          Entrar
+        </button>
       </form>
-      <p v-if="joinError" style="color: #c62828; margin: -0.5rem 0 0; font-size: 0.85rem;">
+      <p
+        v-if="joinError"
+        style="color: #c62828; margin: -0.5rem 0 0; font-size: 0.85rem"
+      >
         {{ joinError }}
       </p>
 
-      <div style="display: flex; flex-direction: column; gap: 0.35rem; overflow-y: auto;">
+      <div
+        style="
+          display: flex;
+          flex-direction: column;
+          gap: 0.35rem;
+          overflow-y: auto;
+        "
+      >
         <button
           v-for="room in rooms"
           :key="room.id"
@@ -230,46 +266,94 @@ onBeforeUnmount(() => {
             border: '1px solid #ddd',
           }"
         >
-          <div><strong>#{{ room.id }}</strong> — {{ room.name }}</div>
-          <small style="color: #555;">
+          <div>
+            <strong>#{{ room.id }}</strong> — {{ room.name }}
+          </div>
+          <small style="color: #555">
             {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
           </small>
         </button>
       </div>
     </aside>
 
-    <section style="flex: 1; display: flex; flex-direction: column; padding: 1rem;">
+    <section
+      style="flex: 1; display: flex; flex-direction: column; padding: 1rem"
+    >
       <template v-if="activeRoom">
-        <header style="border-bottom: 1px solid #ddd; padding-bottom: 0.6rem; display: flex; justify-content: space-between;">
-          <h2 style="margin: 0;">#{{ activeRoom.id }} — {{ activeRoom.name }}</h2>
+        <header
+          style="
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 0.6rem;
+            display: flex;
+            justify-content: space-between;
+          "
+        >
+          <h2 style="margin: 0">
+            #{{ activeRoom.id }} — {{ activeRoom.name }}
+          </h2>
           <small>WS: {{ wsStatus }}</small>
         </header>
 
         <div
           ref="messagesBox"
-          style="flex: 1; overflow-y: auto; padding: 1rem 0; display: flex; flex-direction: column; gap: 0.6rem;"
+          style="
+            flex: 1;
+            overflow-y: auto;
+            padding: 1rem 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+          "
         >
           <div
             v-for="msg in messages"
             :key="msg.id"
-            style="padding: 0.5rem 0.75rem; border-radius: 6px; background: #f1f3f5; max-width: 70%;"
+            :style="{
+              alignSelf: isOwnMessage(msg) ? 'flex-end' : 'flex-start',
+              padding: '0.55rem 0.8rem',
+              borderRadius: '8px',
+              background: isOwnMessage(msg) ? '#d1e7ff' : '#f1f3f5',
+              maxWidth: '70%',
+              textAlign: isOwnMessage(msg) ? 'right' : 'left',
+            }"
           >
-            <strong>{{ msg.sender?.username }}</strong>: {{ msg.content }}
+            <small
+              v-if="!isOwnMessage(msg)"
+              style="
+                display: block;
+                font-weight: bold;
+                margin-bottom: 0.2rem;
+                color: #333;
+              "
+            >
+              {{ msg.sender?.username }}
+            </small>
+            <span>{{ msg.content }}</span>
           </div>
         </div>
 
-        <form @submit.prevent="sendMessage" style="display: flex; gap: 0.5rem; border-top: 1px solid #ddd; padding-top: 0.75rem;">
+        <form
+          @submit.prevent="sendMessage"
+          style="
+            display: flex;
+            gap: 0.5rem;
+            border-top: 1px solid #ddd;
+            padding-top: 0.75rem;
+          "
+        >
           <input
             v-model="newMessage"
             type="text"
             placeholder="Digite uma mensagem..."
-            style="flex: 1; padding: 0.6rem;"
+            style="flex: 1; padding: 0.6rem"
           />
-          <button type="submit" style="padding: 0.6rem 1rem; cursor: pointer;">Enviar</button>
+          <button type="submit" style="padding: 0.6rem 1rem; cursor: pointer">
+            Enviar
+          </button>
         </form>
       </template>
 
-      <div v-else style="margin: auto; color: #666;">
+      <div v-else style="margin: auto; color: #666">
         Crie, entre pelo ID ou selecione uma sala para começar a conversar.
       </div>
     </section>
