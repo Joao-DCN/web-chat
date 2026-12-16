@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import api, { getWsUrl } from "../services/api";
 
@@ -7,6 +7,7 @@ const router = useRouter();
 const currentUser = ref(localStorage.getItem("username") || "");
 const rooms = ref([]);
 const activeRoom = ref(null);
+const unreadRoomIds = ref([]);
 const messages = ref([]);
 const newRoomName = ref("");
 const joinRoomId = ref("");
@@ -15,10 +16,28 @@ const newMessage = ref("");
 const wsStatus = ref("desconectado");
 const messagesBox = ref(null);
 
-let socket = null;
-let reconnectTimer = null;
-let reconnectAttempts = 0;
+const socketsByRoom = new Map();
+const reconnectTimers = new Map();
+const reconnectAttemptsByRoom = new Map();
 let manualClose = false;
+
+const unreadSet = computed(() => new Set(unreadRoomIds.value));
+
+function hasUnread(roomId) {
+  return unreadSet.value.has(roomId);
+}
+
+function markUnread(roomId) {
+  if (!unreadSet.value.has(roomId)) {
+    unreadRoomIds.value = [...unreadRoomIds.value, roomId];
+  }
+}
+
+function clearUnread(roomId) {
+  if (unreadSet.value.has(roomId)) {
+    unreadRoomIds.value = unreadRoomIds.value.filter((id) => id !== roomId);
+  }
+}
 
 async function scrollToBottom() {
   await nextTick();
@@ -27,36 +46,48 @@ async function scrollToBottom() {
   }
 }
 
-function clearReconnectTimer() {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
+function closeRoomSocket(roomId) {
+  const timer = reconnectTimers.get(roomId);
+  if (timer) {
+    clearTimeout(timer);
+    reconnectTimers.delete(roomId);
+  }
+
+  const sock = socketsByRoom.get(roomId);
+  if (sock) {
+    sock.onclose = null;
+    sock.onerror = null;
+    sock.close();
+    socketsByRoom.delete(roomId);
   }
 }
 
-function closeSocket() {
+function closeAllSockets() {
   manualClose = true;
-  clearReconnectTimer();
-  if (socket) {
-    socket.onclose = null;
-    socket.onerror = null;
-    socket.close();
-    socket = null;
+  for (const roomId of Array.from(socketsByRoom.keys())) {
+    closeRoomSocket(roomId);
   }
+  for (const timer of reconnectTimers.values()) {
+    clearTimeout(timer);
+  }
+  reconnectTimers.clear();
   wsStatus.value = "desconectado";
 }
 
 function scheduleReconnect(roomId) {
-  if (manualClose || !activeRoom.value || activeRoom.value.id !== roomId) return;
-  clearReconnectTimer();
+  if (manualClose) return;
+  const attempts = reconnectAttemptsByRoom.get(roomId) || 0;
+  const delay = Math.min(1000 * 2 ** attempts, 10000);
+  reconnectAttemptsByRoom.set(roomId, attempts + 1);
 
-  const delay = Math.min(1000 * 2 ** reconnectAttempts, 10000);
-  reconnectAttempts += 1;
-  wsStatus.value = `reconectando em ${Math.round(delay / 1000)}s...`;
+  if (activeRoom.value?.id === roomId) {
+    wsStatus.value = `reconectando em ${Math.round(delay / 1000)}s...`;
+  }
 
-  reconnectTimer = setTimeout(() => {
-    connectWebSocket(roomId);
+  const timer = setTimeout(() => {
+    connectRoomSocket(roomId);
   }, delay);
+  reconnectTimers.set(roomId, timer);
 }
 
 function isParticipant(room) {
@@ -70,6 +101,77 @@ function isOwnMessage(msg) {
 async function fetchRooms() {
   const { data } = await api.get("/chat/rooms/");
   rooms.value = data;
+}
+
+async function connectRoomSocket(roomId) {
+  if (manualClose) return;
+  closeRoomSocket(roomId);
+
+  if (activeRoom.value?.id === roomId) {
+    wsStatus.value = "conectando...";
+  }
+
+  const wsUrl = await getWsUrl(roomId);
+  const sock = new WebSocket(wsUrl);
+  socketsByRoom.set(roomId, sock);
+
+  sock.onopen = () => {
+    reconnectAttemptsByRoom.set(roomId, 0);
+    if (activeRoom.value?.id === roomId) {
+      wsStatus.value = "conectado";
+    }
+  };
+
+  sock.onmessage = async (event) => {
+    const payload = JSON.parse(event.data);
+    const isCurrentRoom = activeRoom.value?.id === roomId;
+    const isOwn = payload.sender?.username === currentUser.value;
+
+    if (isCurrentRoom) {
+      messages.value.push(payload);
+      await scrollToBottom();
+    }
+
+    if (!isOwn && (!isCurrentRoom || document.hidden)) {
+      markUnread(roomId);
+    } else if (isCurrentRoom && !document.hidden) {
+      clearUnread(roomId);
+    }
+  };
+
+  sock.onerror = () => {};
+
+  sock.onclose = (event) => {
+    socketsByRoom.delete(roomId);
+    if (manualClose) {
+      if (activeRoom.value?.id === roomId) {
+        wsStatus.value = "desconectado";
+      }
+      return;
+    }
+    if (event.code === 4001 && activeRoom.value?.id === roomId) {
+      wsStatus.value = "renovando sessão...";
+    }
+    scheduleReconnect(roomId);
+  };
+}
+
+async function syncRoomSockets() {
+  const participantRoomIds = new Set(
+    rooms.value.filter((r) => isParticipant(r)).map((r) => r.id)
+  );
+
+  for (const connectedId of Array.from(socketsByRoom.keys())) {
+    if (!participantRoomIds.has(connectedId)) {
+      closeRoomSocket(connectedId);
+    }
+  }
+
+  for (const roomId of participantRoomIds) {
+    if (!socketsByRoom.has(roomId)) {
+      await connectRoomSocket(roomId);
+    }
+  }
 }
 
 async function createRoom() {
@@ -101,46 +203,6 @@ async function joinRoomById() {
   }
 }
 
-async function connectWebSocket(roomId) {
-  manualClose = false;
-  clearReconnectTimer();
-
-  if (socket) {
-    socket.onclose = null;
-    socket.onerror = null;
-    socket.close();
-    socket = null;
-  }
-
-  wsStatus.value = "conectando...";
-  const wsUrl = await getWsUrl(roomId);
-  socket = new WebSocket(wsUrl);
-
-  socket.onopen = () => {
-    reconnectAttempts = 0;
-    wsStatus.value = "conectado";
-  };
-
-  socket.onmessage = async (event) => {
-    const payload = JSON.parse(event.data);
-    messages.value.push(payload);
-    await scrollToBottom();
-  };
-
-  socket.onerror = () => {};
-
-  socket.onclose = (event) => {
-    if (manualClose) {
-      wsStatus.value = "desconectado";
-      return;
-    }
-    if (event.code === 4001) {
-      wsStatus.value = "renovando sessão...";
-    }
-    scheduleReconnect(roomId);
-  };
-}
-
 async function selectRoom(room) {
   joinError.value = "";
   let targetRoom = room;
@@ -153,22 +215,37 @@ async function selectRoom(room) {
   }
 
   activeRoom.value = targetRoom;
+  clearUnread(targetRoom.id);
+
+  const existingSock = socketsByRoom.get(targetRoom.id);
+  wsStatus.value =
+    existingSock?.readyState === WebSocket.OPEN ? "conectado" : "conectando...";
+
   messages.value = [];
   const { data } = await api.get(`/chat/rooms/${targetRoom.id}/messages/`);
   messages.value = data;
   await scrollToBottom();
-  await connectWebSocket(targetRoom.id);
+
+  await syncRoomSockets();
 }
 
 function sendMessage() {
   const text = newMessage.value.trim();
-  if (!text || !socket || socket.readyState !== WebSocket.OPEN) return;
-  socket.send(JSON.stringify({ content: text }));
+  if (!text || !activeRoom.value) return;
+  const sock = socketsByRoom.get(activeRoom.value.id);
+  if (!sock || sock.readyState !== WebSocket.OPEN) return;
+  sock.send(JSON.stringify({ content: text }));
   newMessage.value = "";
 }
 
+function handleVisibilityChange() {
+  if (!document.hidden && activeRoom.value) {
+    clearUnread(activeRoom.value.id);
+  }
+}
+
 function logout() {
-  closeSocket();
+  closeAllSockets();
   localStorage.removeItem("access_token");
   localStorage.removeItem("refresh_token");
   localStorage.removeItem("username");
@@ -176,14 +253,18 @@ function logout() {
 }
 
 onMounted(async () => {
+  manualClose = false;
+  document.addEventListener("visibilitychange", handleVisibilityChange);
   await fetchRooms();
+  await syncRoomSockets();
   if (rooms.value.length > 0) {
     await selectRoom(rooms.value[0]);
   }
 });
 
 onBeforeUnmount(() => {
-  closeSocket();
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+  closeAllSockets();
 });
 </script>
 
@@ -244,18 +325,27 @@ onBeforeUnmount(() => {
           :key="room.id"
           @click="selectRoom(room)"
           :class="[
-            'text-left p-2.5 rounded-lg border transition cursor-pointer',
+            'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2',
             activeRoom?.id === room.id
               ? 'bg-blue-50 border-blue-300 text-blue-950'
-              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
+              : hasUnread(room.id)
+                ? 'bg-amber-100 hover:bg-amber-200 border-amber-400 text-amber-950'
+                : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
           ]"
         >
-          <div class="text-sm font-medium truncate">
-            <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
+          <div class="min-w-0">
+            <div class="text-sm font-medium truncate">
+              <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
+            </div>
+            <div class="text-xs text-slate-500 mt-0.5">
+              {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
+            </div>
           </div>
-          <div class="text-xs text-slate-500 mt-0.5">
-            {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
-          </div>
+          <span
+            v-if="hasUnread(room.id) && activeRoom?.id !== room.id"
+            class="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0"
+            title="Nova mensagem não visualizada"
+          ></span>
         </button>
       </div>
     </aside>
