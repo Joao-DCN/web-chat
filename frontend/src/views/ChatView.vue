@@ -9,11 +9,16 @@ const rooms = ref([]);
 const activeRoom = ref(null);
 const messages = ref([]);
 const newRoomName = ref("");
+const joinRoomId = ref("");
+const joinError = ref("");
 const newMessage = ref("");
 const wsStatus = ref("desconectado");
 const messagesBox = ref(null);
 
 let socket = null;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+let manualClose = false;
 
 async function scrollToBottom() {
   await nextTick();
@@ -22,13 +27,40 @@ async function scrollToBottom() {
   }
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
 function closeSocket() {
+  manualClose = true;
+  clearReconnectTimer();
   if (socket) {
     socket.onclose = null;
+    socket.onerror = null;
     socket.close();
     socket = null;
   }
   wsStatus.value = "desconectado";
+}
+
+function scheduleReconnect(roomId) {
+  if (manualClose || !activeRoom.value || activeRoom.value.id !== roomId) return;
+  clearReconnectTimer();
+
+  const delay = Math.min(1000 * 2 ** reconnectAttempts, 10000);
+  reconnectAttempts += 1;
+  wsStatus.value = `reconectando em ${Math.round(delay / 1000)}s...`;
+
+  reconnectTimer = setTimeout(() => {
+    connectWebSocket(roomId);
+  }, delay);
+}
+
+function isParticipant(room) {
+  return (room.participants || []).some((p) => p.username === currentUser.value);
 }
 
 async function fetchRooms() {
@@ -45,12 +77,43 @@ async function createRoom() {
   await selectRoom(data);
 }
 
-function connectWebSocket(roomId) {
-  closeSocket();
+async function joinRoomById() {
+  joinError.value = "";
+  const id = Number(joinRoomId.value);
+  if (!id) return;
+
+  try {
+    const { data } = await api.post(`/chat/rooms/${id}/join/`);
+    const index = rooms.value.findIndex((r) => r.id === data.id);
+    if (index >= 0) {
+      rooms.value[index] = data;
+    } else {
+      rooms.value.unshift(data);
+    }
+    joinRoomId.value = "";
+    await selectRoom(data);
+  } catch {
+    joinError.value = "Sala não encontrada.";
+  }
+}
+
+async function connectWebSocket(roomId) {
+  manualClose = false;
+  clearReconnectTimer();
+
+  if (socket) {
+    socket.onclose = null;
+    socket.onerror = null;
+    socket.close();
+    socket = null;
+  }
+
   wsStatus.value = "conectando...";
-  socket = new WebSocket(getWsUrl(roomId));
+  const wsUrl = await getWsUrl(roomId);
+  socket = new WebSocket(wsUrl);
 
   socket.onopen = () => {
+    reconnectAttempts = 0;
     wsStatus.value = "conectado";
   };
 
@@ -60,18 +123,39 @@ function connectWebSocket(roomId) {
     await scrollToBottom();
   };
 
-  socket.onclose = () => {
-    wsStatus.value = "desconectado";
+  socket.onerror = () => {
+    // O evento onclose será disparado logo em seguida
+  };
+
+  socket.onclose = (event) => {
+    if (manualClose) {
+      wsStatus.value = "desconectado";
+      return;
+    }
+    if (event.code === 4001) {
+      wsStatus.value = "renovando sessão...";
+    }
+    scheduleReconnect(roomId);
   };
 }
 
 async function selectRoom(room) {
-  activeRoom.value = room;
+  joinError.value = "";
+  let targetRoom = room;
+
+  if (!isParticipant(targetRoom)) {
+    const { data } = await api.post(`/chat/rooms/${targetRoom.id}/join/`);
+    targetRoom = data;
+    const index = rooms.value.findIndex((r) => r.id === data.id);
+    if (index >= 0) rooms.value[index] = data;
+  }
+
+  activeRoom.value = targetRoom;
   messages.value = [];
-  const { data } = await api.get(`/chat/rooms/${room.id}/messages/`);
+  const { data } = await api.get(`/chat/rooms/${targetRoom.id}/messages/`);
   messages.value = data;
   await scrollToBottom();
-  connectWebSocket(room.id);
+  await connectWebSocket(targetRoom.id);
 }
 
 function sendMessage() {
@@ -103,7 +187,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div style="display: flex; height: 100vh; font-family: sans-serif;">
-    <aside style="width: 280px; border-right: 1px solid #ddd; padding: 1rem; display: flex; flex-direction: column; gap: 1rem;">
+    <aside style="width: 300px; border-right: 1px solid #ddd; padding: 1rem; display: flex; flex-direction: column; gap: 1rem;">
       <div style="display: flex; justify-content: space-between; align-items: center;">
         <strong>{{ currentUser }}</strong>
         <button @click="logout" style="cursor: pointer;">Sair</button>
@@ -119,6 +203,20 @@ onBeforeUnmount(() => {
         <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer;">+</button>
       </form>
 
+      <form @submit.prevent="joinRoomById" style="display: flex; gap: 0.4rem;">
+        <input
+          v-model="joinRoomId"
+          type="number"
+          min="1"
+          placeholder="ID da sala..."
+          style="flex: 1; padding: 0.45rem;"
+        />
+        <button type="submit" style="padding: 0.45rem 0.7rem; cursor: pointer;">Entrar</button>
+      </form>
+      <p v-if="joinError" style="color: #c62828; margin: -0.5rem 0 0; font-size: 0.85rem;">
+        {{ joinError }}
+      </p>
+
       <div style="display: flex; flex-direction: column; gap: 0.35rem; overflow-y: auto;">
         <button
           v-for="room in rooms"
@@ -132,7 +230,10 @@ onBeforeUnmount(() => {
             border: '1px solid #ddd',
           }"
         >
-          {{ room.name }}
+          <div><strong>#{{ room.id }}</strong> — {{ room.name }}</div>
+          <small style="color: #555;">
+            {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
+          </small>
         </button>
       </div>
     </aside>
@@ -140,7 +241,7 @@ onBeforeUnmount(() => {
     <section style="flex: 1; display: flex; flex-direction: column; padding: 1rem;">
       <template v-if="activeRoom">
         <header style="border-bottom: 1px solid #ddd; padding-bottom: 0.6rem; display: flex; justify-content: space-between;">
-          <h2 style="margin: 0;">{{ activeRoom.name }}</h2>
+          <h2 style="margin: 0;">#{{ activeRoom.id }} — {{ activeRoom.name }}</h2>
           <small>WS: {{ wsStatus }}</small>
         </header>
 
@@ -169,7 +270,7 @@ onBeforeUnmount(() => {
       </template>
 
       <div v-else style="margin: auto; color: #666;">
-        Crie ou selecione uma sala para começar a conversar.
+        Crie, entre pelo ID ou selecione uma sala para começar a conversar.
       </div>
     </section>
   </div>

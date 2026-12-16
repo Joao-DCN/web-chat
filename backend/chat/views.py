@@ -11,9 +11,7 @@ class RoomListCreateView(generics.ListCreateAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return Room.objects.filter(participants=self.request.user).prefetch_related(
-            "participants"
-        )
+        return Room.objects.all().prefetch_related("participants").order_by("-created_at")
 
 
 class RoomMessageListView(generics.ListAPIView):

@@ -44,9 +44,35 @@ api.interceptors.response.use(
   }
 );
 
-export function getWsUrl(roomId) {
+export async function getValidAccessToken() {
+  const accessToken = localStorage.getItem("access_token");
+  const refreshToken = localStorage.getItem("refresh_token");
+
+  if (!accessToken) return "";
+
+  try {
+    const payload = JSON.parse(atob(accessToken.split(".")[1]));
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // Se o token já expirou ou falta menos de 60s para expirar, renova usando o refresh_token
+    if (payload.exp && payload.exp - nowSec < 60 && refreshToken) {
+      const res = await axios.post(
+        `${api.defaults.baseURL}/auth/token/refresh/`,
+        { refresh: refreshToken }
+      );
+      localStorage.setItem("access_token", res.data.access);
+      return res.data.access;
+    }
+  } catch {
+    // Caso o token seja inválido ou o refresh falhe, tenta seguir ou limpa se necessário
+  }
+
+  return accessToken;
+}
+
+export async function getWsUrl(roomId) {
   const baseWs = import.meta.env.VITE_WS_URL || "ws://localhost:8000/ws";
-  const token = localStorage.getItem("access_token") || "";
+  const token = await getValidAccessToken();
   return `${baseWs}/chat/${roomId}/?token=${encodeURIComponent(token)}`;
 }
 
