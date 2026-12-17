@@ -590,22 +590,35 @@ onBeforeUnmount(() => {
                 ? 'bg-blue-50 border-blue-300 text-blue-950'
                 : hasUnread(room.id)
                   ? 'bg-amber-100 hover:bg-amber-200 border-amber-400 text-amber-950'
-                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
+                  : room.is_direct
+                    ? 'bg-indigo-50/60 hover:bg-indigo-100/70 border-indigo-200 text-slate-800'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
             ]"
           >
             <div class="min-w-0">
-              <div class="text-sm font-medium truncate">
-                <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm font-medium truncate">
+                  <template v-if="!room.is_direct">
+                    <span class="text-slate-400">#{{ room.id }}</span> —
+                  </template>
+                  {{ room.name }}
+                </span>
+                <span
+                  v-if="room.is_direct"
+                  class="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 border border-indigo-200 shrink-0"
+                >
+                  Particular
+                </span>
               </div>
               <div class="text-xs text-slate-500 mt-0.5 truncate">
                 <template v-if="room.is_direct && room.other_user">
-                  Particular · ID #{{ room.other_user.id }}
+                  Contato ID #{{ room.other_user.id }}
                 </template>
                 <template v-else-if="room.is_direct">
                   Conversa particular
                 </template>
                 <template v-else>
-                  {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
+                  {{ isParticipant(room) ? "Sala · Participante" : "Sala · Clique para entrar" }}
                 </template>
               </div>
             </div>
@@ -728,9 +741,20 @@ onBeforeUnmount(() => {
       <template v-if="activeRoom">
         <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4">
           <div class="min-w-0">
-            <h2 class="text-base font-semibold text-slate-800 truncate">
-              <span class="text-slate-400">#{{ activeRoom.id }}</span> — {{ activeRoom.name }}
-            </h2>
+            <div class="flex items-center gap-2">
+              <h2 class="text-base font-semibold text-slate-800 truncate">
+                <template v-if="!activeRoom.is_direct">
+                  <span class="text-slate-400">#{{ activeRoom.id }}</span> —
+                </template>
+                {{ activeRoom.name }}
+              </h2>
+              <span
+                v-if="activeRoom.is_direct"
+                class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200 shrink-0"
+              >
+                Conversa particular
+              </span>
+            </div>
 
             <div v-if="activeRoom.is_direct && activeRoom.other_user" class="flex items-center gap-2 mt-1 flex-wrap">
               <span class="text-[11px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
