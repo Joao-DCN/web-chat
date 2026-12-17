@@ -28,6 +28,9 @@ const contactError = ref("");
 const editingContactId = ref(null);
 const editingAlias = ref("");
 
+const quickAliasInput = ref("");
+const showQuickAliasForm = ref(false);
+
 const socketsByRoom = new Map();
 const reconnectTimers = new Map();
 const reconnectAttemptsByRoom = new Map();
@@ -116,6 +119,46 @@ function isParticipant(room) {
 
 function isOwnMessage(msg) {
   return msg.sender?.username === currentUser.value;
+}
+
+function findContactByUserId(userId) {
+  return contacts.value.find((c) => c.contact?.id === userId) || null;
+}
+
+function openQuickAliasEditor() {
+  if (!activeRoom.value?.other_user) return;
+  contactError.value = "";
+  const existing = findContactByUserId(activeRoom.value.other_user.id);
+  quickAliasInput.value = existing ? existing.alias : "";
+  showQuickAliasForm.value = true;
+}
+
+async function saveQuickAlias() {
+  if (!activeRoom.value?.other_user) return;
+  const targetId = activeRoom.value.other_user.id;
+  const alias = quickAliasInput.value.trim();
+  if (!alias) {
+    contactError.value = "Digite um nome para o contato.";
+    return;
+  }
+
+  try {
+    const existing = findContactByUserId(targetId);
+    if (existing) {
+      await api.patch(`/chat/contacts/${targetId}/`, { alias });
+    } else {
+      await api.post("/chat/contacts/", { contact_id: targetId, alias });
+    }
+
+    showQuickAliasForm.value = false;
+    quickAliasInput.value = "";
+    await Promise.all([fetchContacts(), fetchRooms()]);
+
+    const refreshed = rooms.value.find((r) => r.id === activeRoom.value.id);
+    if (refreshed) activeRoom.value = refreshed;
+  } catch (err) {
+    contactError.value = extractApiError(err, "Erro ao salvar contato.");
+  }
 }
 
 async function fetchMe() {
@@ -238,6 +281,10 @@ async function deleteContact(targetUserId) {
       cancelEditContact();
     }
     await fetchRooms();
+    if (activeRoom.value) {
+      const updatedActive = rooms.value.find((r) => r.id === activeRoom.value.id);
+      if (updatedActive) activeRoom.value = updatedActive;
+    }
   } catch (err) {
     contactError.value = extractApiError(err, "Erro ao remover contato.");
   }
@@ -367,6 +414,8 @@ async function joinRoomById() {
 
 async function selectRoom(room) {
   joinError.value = "";
+  showQuickAliasForm.value = false;
+  quickAliasInput.value = "";
   let targetRoom = room;
 
   if (!isParticipant(targetRoom)) {
@@ -548,14 +597,16 @@ onBeforeUnmount(() => {
               <div class="text-sm font-medium truncate">
                 <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
               </div>
-              <div class="text-xs text-slate-500 mt-0.5">
-                {{
-                  room.is_direct
-                    ? "Conversa particular"
-                    : isParticipant(room)
-                      ? "Participante"
-                      : "Clique para entrar"
-                }}
+              <div class="text-xs text-slate-500 mt-0.5 truncate">
+                <template v-if="room.is_direct && room.other_user">
+                  Particular · ID #{{ room.other_user.id }}
+                </template>
+                <template v-else-if="room.is_direct">
+                  Conversa particular
+                </template>
+                <template v-else>
+                  {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
+                </template>
               </div>
             </div>
             <span
@@ -675,18 +726,53 @@ onBeforeUnmount(() => {
     <!-- Área principal de mensagens -->
     <section class="flex-1 flex flex-col bg-slate-50">
       <template v-if="activeRoom">
-        <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between">
-          <div>
-            <h2 class="text-base font-semibold text-slate-800">
+        <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <h2 class="text-base font-semibold text-slate-800 truncate">
               <span class="text-slate-400">#{{ activeRoom.id }}</span> — {{ activeRoom.name }}
             </h2>
-            <p v-if="activeRoom.is_direct" class="text-[11px] text-slate-500">
-              Sala particular
-            </p>
+
+            <div v-if="activeRoom.is_direct && activeRoom.other_user" class="flex items-center gap-2 mt-1 flex-wrap">
+              <span class="text-[11px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                Contato ID #{{ activeRoom.other_user.id }} (@{{ activeRoom.other_user.username }})
+              </span>
+
+              <button
+                v-if="!showQuickAliasForm"
+                type="button"
+                @click="openQuickAliasEditor"
+                class="text-[11px] text-blue-600 hover:underline cursor-pointer"
+              >
+                {{ findContactByUserId(activeRoom.other_user.id) ? "Renomear contato" : "Salvar como contato" }}
+              </button>
+
+              <form v-else @submit.prevent="saveQuickAlias" class="flex items-center gap-1.5">
+                <input
+                  v-model="quickAliasInput"
+                  type="text"
+                  placeholder="Nome para o contato..."
+                  class="text-xs border border-slate-300 rounded px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+                <button
+                  type="submit"
+                  class="text-[11px] px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  Salvar
+                </button>
+                <button
+                  type="button"
+                  @click="showQuickAliasForm = false"
+                  class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </form>
+            </div>
           </div>
+
           <span
             :class="[
-              'text-xs font-medium px-2.5 py-1 rounded-full',
+              'text-xs font-medium px-2.5 py-1 rounded-full shrink-0',
               wsStatus === 'conectado'
                 ? 'bg-emerald-100 text-emerald-700'
                 : 'bg-amber-100 text-amber-800',
