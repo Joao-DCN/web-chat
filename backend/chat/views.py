@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
-from django.db.models import Count
+from django.db.models import Count, Max
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, permissions, status
@@ -133,7 +134,13 @@ class RoomListCreateView(generics.ListCreateAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return Room.objects.all().prefetch_related("participants").order_by("-created_at")
+        return (
+            Room.objects.annotate(
+                last_activity_at=Coalesce(Max("messages__created_at"), "created_at")
+            )
+            .prefetch_related("participants")
+            .order_by("-last_activity_at", "-created_at")
+        )
 
 
 class RoomMessageListView(generics.ListAPIView):

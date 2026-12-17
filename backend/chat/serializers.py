@@ -70,6 +70,7 @@ class RoomSerializer(serializers.ModelSerializer):
     )
     has_unread = serializers.SerializerMethodField()
     other_user = serializers.SerializerMethodField()
+    last_activity_at = serializers.SerializerMethodField()
 
     class Meta:
         model = Room
@@ -81,9 +82,25 @@ class RoomSerializer(serializers.ModelSerializer):
             "participant_ids",
             "other_user",
             "created_at",
+            "last_activity_at",
             "has_unread",
         ]
-        read_only_fields = ["id", "is_direct", "other_user", "created_at", "has_unread"]
+        read_only_fields = [
+            "id",
+            "is_direct",
+            "other_user",
+            "created_at",
+            "last_activity_at",
+            "has_unread",
+        ]
+
+    def get_last_activity_at(self, obj):
+        annotated = getattr(obj, "last_activity_at", None)
+        if annotated:
+            return annotated.isoformat()
+        last_msg = obj.messages.order_by("-created_at").first()
+        dt = last_msg.created_at if last_msg else obj.created_at
+        return dt.isoformat()
 
     def _get_other_user(self, instance):
         request = self.context.get("request")
