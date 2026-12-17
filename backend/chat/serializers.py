@@ -69,6 +69,7 @@ class RoomSerializer(serializers.ModelSerializer):
         source="participants",
     )
     has_unread = serializers.SerializerMethodField()
+    other_user = serializers.SerializerMethodField()
 
     class Meta:
         model = Room
@@ -78,25 +79,38 @@ class RoomSerializer(serializers.ModelSerializer):
             "is_direct",
             "participants",
             "participant_ids",
+            "other_user",
             "created_at",
             "has_unread",
         ]
-        read_only_fields = ["id", "is_direct", "created_at", "has_unread"]
+        read_only_fields = ["id", "is_direct", "other_user", "created_at", "has_unread"]
+
+    def _get_other_user(self, instance):
+        request = self.context.get("request")
+        if not instance.is_direct or not request or not request.user.is_authenticated:
+            return None
+        return instance.participants.exclude(pk=request.user.pk).first()
+
+    def get_other_user(self, obj):
+        other_user = self._get_other_user(obj)
+        if not other_user:
+            return None
+        return UserSummarySerializer(other_user).data
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         request = self.context.get("request")
+        other_user = self._get_other_user(instance)
 
-        if instance.is_direct and request and request.user.is_authenticated:
-            other_user = (
-                instance.participants.exclude(pk=request.user.pk).first()
-            )
-            if other_user:
-                saved_contact = Contact.objects.filter(
-                    owner=request.user,
-                    contact=other_user,
-                ).first()
-                data["name"] = saved_contact.alias if saved_contact else other_user.username
+        if other_user and request and request.user.is_authenticated:
+            saved_contact = Contact.objects.filter(
+                owner=request.user,
+                contact=other_user,
+            ).first()
+            if saved_contact:
+                data["name"] = saved_contact.alias
+            else:
+                data["name"] = f"{other_user.username} (ID #{other_user.id})"
 
         return data
 
