@@ -5,6 +5,11 @@ import api, { getWsUrl } from "../services/api";
 
 const router = useRouter();
 const currentUser = ref(localStorage.getItem("username") || "");
+const currentUserId = ref(null);
+const copiedId = ref(false);
+
+const activeTab = ref("rooms"); // "rooms" | "contacts"
+
 const rooms = ref([]);
 const activeRoom = ref(null);
 const unreadRoomIds = ref([]);
@@ -15,6 +20,13 @@ const joinError = ref("");
 const newMessage = ref("");
 const wsStatus = ref("desconectado");
 const messagesBox = ref(null);
+
+const contacts = ref([]);
+const contactUserId = ref("");
+const contactAlias = ref("");
+const contactError = ref("");
+const editingContactId = ref(null);
+const editingAlias = ref("");
 
 const socketsByRoom = new Map();
 const reconnectTimers = new Map();
@@ -106,10 +118,148 @@ function isOwnMessage(msg) {
   return msg.sender?.username === currentUser.value;
 }
 
+async function fetchMe() {
+  try {
+    const { data } = await api.get("/chat/me/");
+    currentUserId.value = data.id;
+    if (data.username) {
+      currentUser.value = data.username;
+      localStorage.setItem("username", data.username);
+    }
+  } catch {
+    // Mantém username local se falhar
+  }
+}
+
+async function copyMyId() {
+  if (!currentUserId.value) return;
+  try {
+    await navigator.clipboard.writeText(String(currentUserId.value));
+    copiedId.value = true;
+    setTimeout(() => {
+      copiedId.value = false;
+    }, 1500);
+  } catch {
+    copiedId.value = false;
+  }
+}
+
 async function fetchRooms() {
   const { data } = await api.get("/chat/rooms/");
   rooms.value = data;
   unreadRoomIds.value = data.filter((r) => r.has_unread).map((r) => r.id);
+}
+
+async function fetchContacts() {
+  const { data } = await api.get("/chat/contacts/");
+  contacts.value = data;
+}
+
+function extractApiError(err, fallback) {
+  const data = err?.response?.data;
+  if (!data) return fallback;
+  if (typeof data.detail === "string") return data.detail;
+  const firstKey = Object.keys(data)[0];
+  if (firstKey && Array.isArray(data[firstKey]) && data[firstKey].length > 0) {
+    return data[firstKey][0];
+  }
+  return fallback;
+}
+
+async function addContact() {
+  contactError.value = "";
+  const targetId = Number(contactUserId.value);
+  const alias = contactAlias.value.trim();
+
+  if (!targetId || !alias) {
+    contactError.value = "Informe o ID do usuário e o nome do contato.";
+    return;
+  }
+
+  try {
+    const { data } = await api.post("/chat/contacts/", {
+      contact_id: targetId,
+      alias,
+    });
+    contacts.value = [...contacts.value, data].sort((a, b) =>
+      a.alias.localeCompare(b.alias)
+    );
+    contactUserId.value = "";
+    contactAlias.value = "";
+    await fetchRooms();
+  } catch (err) {
+    contactError.value = extractApiError(err, "Não foi possível salvar o contato.");
+  }
+}
+
+function startEditContact(item) {
+  contactError.value = "";
+  editingContactId.value = item.contact.id;
+  editingAlias.value = item.alias;
+}
+
+function cancelEditContact() {
+  editingContactId.value = null;
+  editingAlias.value = "";
+}
+
+async function saveContactAlias(targetUserId) {
+  contactError.value = "";
+  const trimmed = editingAlias.value.trim();
+  if (!trimmed) {
+    contactError.value = "O nome do contato não pode ficar vazio.";
+    return;
+  }
+
+  try {
+    const { data } = await api.patch(`/chat/contacts/${targetUserId}/`, {
+      alias: trimmed,
+    });
+    contacts.value = contacts.value
+      .map((c) => (c.contact.id === targetUserId ? data : c))
+      .sort((a, b) => a.alias.localeCompare(b.alias));
+    cancelEditContact();
+    await fetchRooms();
+    if (activeRoom.value) {
+      const updatedActive = rooms.value.find((r) => r.id === activeRoom.value.id);
+      if (updatedActive) activeRoom.value = updatedActive;
+    }
+  } catch (err) {
+    contactError.value = extractApiError(err, "Erro ao renomear contato.");
+  }
+}
+
+async function deleteContact(targetUserId) {
+  contactError.value = "";
+  try {
+    await api.delete(`/chat/contacts/${targetUserId}/`);
+    contacts.value = contacts.value.filter((c) => c.contact.id !== targetUserId);
+    if (editingContactId.value === targetUserId) {
+      cancelEditContact();
+    }
+    await fetchRooms();
+  } catch (err) {
+    contactError.value = extractApiError(err, "Erro ao remover contato.");
+  }
+}
+
+async function openDirectRoom(targetUserId) {
+  contactError.value = "";
+  try {
+    const { data } = await api.post("/chat/rooms/direct/", {
+      user_id: targetUserId,
+    });
+    const index = rooms.value.findIndex((r) => r.id === data.id);
+    if (index >= 0) {
+      rooms.value[index] = data;
+    } else {
+      rooms.value.unshift(data);
+    }
+    activeTab.value = "rooms";
+    await selectRoom(data);
+  } catch (err) {
+    contactError.value = extractApiError(err, "Não foi possível abrir a conversa.");
+  }
 }
 
 async function connectRoomSocket(roomId) {
@@ -269,7 +419,8 @@ function logout() {
 onMounted(async () => {
   manualClose = false;
   document.addEventListener("visibilitychange", handleVisibilityChange);
-  await fetchRooms();
+  await fetchMe();
+  await Promise.all([fetchRooms(), fetchContacts()]);
   await syncRoomSockets();
   if (rooms.value.length > 0) {
     await selectRoom(rooms.value[0]);
@@ -284,93 +435,255 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex h-screen bg-slate-100 text-slate-800">
-    <!-- Barra lateral de salas -->
-    <aside class="w-80 bg-white border-r border-slate-200 p-4 flex flex-col gap-4">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-        <div class="flex items-center gap-2">
-          <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
-          <strong class="text-sm font-semibold">{{ currentUser }}</strong>
+    <!-- Barra lateral -->
+    <aside class="w-80 bg-white border-r border-slate-200 p-4 flex flex-col gap-3.5">
+      <!-- Perfil + ID compartilhável -->
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="h-2.5 w-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+            <strong class="text-sm font-semibold truncate">{{ currentUser }}</strong>
+          </div>
+          <div v-if="currentUserId" class="flex items-center gap-1.5 mt-1">
+            <span class="text-[11px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+              ID #{{ currentUserId }}
+            </span>
+            <button
+              type="button"
+              @click="copyMyId"
+              class="text-[11px] text-blue-600 hover:underline cursor-pointer"
+            >
+              {{ copiedId ? "Copiado!" : "Copiar" }}
+            </button>
+          </div>
         </div>
+
         <button
           @click="logout"
-          class="text-xs px-2.5 py-1 rounded-md border border-slate-300 hover:bg-slate-50 transition cursor-pointer"
+          class="text-xs px-2.5 py-1 rounded-md border border-slate-300 hover:bg-slate-50 transition cursor-pointer shrink-0"
         >
           Sair
         </button>
       </div>
 
-      <form @submit.prevent="createRoom" class="flex gap-2">
-        <input
-          v-model="newRoomName"
-          type="text"
-          placeholder="Nova sala..."
-          class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
+      <!-- Abas Salas / Contatos -->
+      <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg">
         <button
-          type="submit"
-          class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer"
-        >
-          +
-        </button>
-      </form>
-
-      <form @submit.prevent="joinRoomById" class="flex gap-2">
-        <input
-          v-model="joinRoomId"
-          type="number"
-          min="1"
-          placeholder="ID da sala..."
-          class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-        <button
-          type="submit"
-          class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition cursor-pointer"
-        >
-          Entrar
-        </button>
-      </form>
-      <p v-if="joinError" class="text-xs text-red-600 -mt-2">
-        {{ joinError }}
-      </p>
-
-      <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1">
-        <button
-          v-for="room in rooms"
-          :key="room.id"
-          @click="selectRoom(room)"
+          type="button"
+          @click="activeTab = 'rooms'"
           :class="[
-            'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2',
-            activeRoom?.id === room.id
-              ? 'bg-blue-50 border-blue-300 text-blue-950'
-              : hasUnread(room.id)
-                ? 'bg-amber-100 hover:bg-amber-200 border-amber-400 text-amber-950'
-                : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
+            'py-1.5 text-xs font-medium rounded-md transition cursor-pointer',
+            activeTab === 'rooms'
+              ? 'bg-white text-slate-900 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900',
           ]"
         >
-          <div class="min-w-0">
-            <div class="text-sm font-medium truncate">
-              <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
-            </div>
-            <div class="text-xs text-slate-500 mt-0.5">
-              {{ isParticipant(room) ? "Participante" : "Clique para entrar" }}
-            </div>
-          </div>
-          <span
-            v-if="hasUnread(room.id) && activeRoom?.id !== room.id"
-            class="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0"
-            title="Nova mensagem não visualizada"
-          ></span>
+          Salas
+        </button>
+        <button
+          type="button"
+          @click="activeTab = 'contacts'"
+          :class="[
+            'py-1.5 text-xs font-medium rounded-md transition cursor-pointer',
+            activeTab === 'contacts'
+              ? 'bg-white text-slate-900 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900',
+          ]"
+        >
+          Contatos ({{ contacts.length }})
         </button>
       </div>
+
+      <!-- Aba SALAS -->
+      <template v-if="activeTab === 'rooms'">
+        <form @submit.prevent="createRoom" class="flex gap-2">
+          <input
+            v-model="newRoomName"
+            type="text"
+            placeholder="Nova sala..."
+            class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            type="submit"
+            class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer"
+          >
+            +
+          </button>
+        </form>
+
+        <form @submit.prevent="joinRoomById" class="flex gap-2">
+          <input
+            v-model="joinRoomId"
+            type="number"
+            min="1"
+            placeholder="ID da sala..."
+            class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            type="submit"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition cursor-pointer"
+          >
+            Entrar
+          </button>
+        </form>
+        <p v-if="joinError" class="text-xs text-red-600 -mt-1">
+          {{ joinError }}
+        </p>
+
+        <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1">
+          <button
+            v-for="room in rooms"
+            :key="room.id"
+            @click="selectRoom(room)"
+            :class="[
+              'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2',
+              activeRoom?.id === room.id
+                ? 'bg-blue-50 border-blue-300 text-blue-950'
+                : hasUnread(room.id)
+                  ? 'bg-amber-100 hover:bg-amber-200 border-amber-400 text-amber-950'
+                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
+            ]"
+          >
+            <div class="min-w-0">
+              <div class="text-sm font-medium truncate">
+                <span class="text-slate-400">#{{ room.id }}</span> — {{ room.name }}
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5">
+                {{
+                  room.is_direct
+                    ? "Conversa particular"
+                    : isParticipant(room)
+                      ? "Participante"
+                      : "Clique para entrar"
+                }}
+              </div>
+            </div>
+            <span
+              v-if="hasUnread(room.id) && activeRoom?.id !== room.id"
+              class="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0"
+              title="Nova mensagem não visualizada"
+            ></span>
+          </button>
+        </div>
+      </template>
+
+      <!-- Aba CONTATOS -->
+      <template v-else>
+        <form @submit.prevent="addContact" class="flex flex-col gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+          <input
+            v-model="contactUserId"
+            type="number"
+            min="1"
+            placeholder="ID do usuário..."
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <div class="flex gap-2">
+            <input
+              v-model="contactAlias"
+              type="text"
+              placeholder="Como salvar o nome..."
+              class="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <button
+              type="submit"
+              class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer shrink-0"
+            >
+              Salvar
+            </button>
+          </div>
+        </form>
+
+        <p v-if="contactError" class="text-xs text-red-600 -mt-1">
+          {{ contactError }}
+        </p>
+
+        <div class="flex flex-col gap-2 overflow-y-auto flex-1 pr-1">
+          <div
+            v-for="item in contacts"
+            :key="item.id"
+            class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex flex-col gap-2"
+          >
+            <template v-if="editingContactId === item.contact.id">
+              <input
+                v-model="editingAlias"
+                type="text"
+                class="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <div class="flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  @click="cancelEditContact"
+                  class="text-xs px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  @click="saveContactAlias(item.contact.id)"
+                  class="text-xs px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
+                >
+                  Salvar nome
+                </button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold text-slate-800 truncate">
+                    {{ item.alias }}
+                  </div>
+                  <div class="text-[11px] text-slate-500">
+                    @{{ item.contact.username }} · <span class="font-mono">#{{ item.contact.id }}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  @click="openDirectRoom(item.contact.id)"
+                  class="text-xs px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition cursor-pointer shrink-0"
+                >
+                  Conversar
+                </button>
+              </div>
+
+              <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70">
+                <button
+                  type="button"
+                  @click="startEditContact(item)"
+                  class="text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Editar nome
+                </button>
+                <button
+                  type="button"
+                  @click="deleteContact(item.contact.id)"
+                  class="text-[11px] text-red-600 hover:text-red-700 cursor-pointer"
+                >
+                  Excluir
+                </button>
+              </div>
+            </template>
+          </div>
+
+          <p v-if="contacts.length === 0" class="text-xs text-slate-500 text-center py-6">
+            Nenhum contato salvo ainda. Compartilhe seu ID ou adicione alguém acima.
+          </p>
+        </div>
+      </template>
     </aside>
 
     <!-- Área principal de mensagens -->
     <section class="flex-1 flex flex-col bg-slate-50">
       <template v-if="activeRoom">
         <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between">
-          <h2 class="text-base font-semibold text-slate-800">
-            <span class="text-slate-400">#{{ activeRoom.id }}</span> — {{ activeRoom.name }}
-          </h2>
+          <div>
+            <h2 class="text-base font-semibold text-slate-800">
+              <span class="text-slate-400">#{{ activeRoom.id }}</span> — {{ activeRoom.name }}
+            </h2>
+            <p v-if="activeRoom.is_direct" class="text-[11px] text-slate-500">
+              Sala particular
+            </p>
+          </div>
           <span
             :class="[
               'text-xs font-medium px-2.5 py-1 rounded-full',
@@ -427,7 +740,7 @@ onBeforeUnmount(() => {
       </template>
 
       <div v-else class="m-auto text-sm text-slate-500">
-        Crie, entre pelo ID ou selecione uma sala para começar a conversar.
+        Crie, entre pelo ID, abra uma conversa por Contato ou selecione uma sala para começar.
       </div>
     </section>
   </div>
