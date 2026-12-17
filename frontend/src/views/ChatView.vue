@@ -39,6 +39,14 @@ function clearUnread(roomId) {
   }
 }
 
+async function markRoomAsReadOnServer(roomId) {
+  try {
+    await api.post(`/chat/rooms/${roomId}/read/`);
+  } catch {
+    // Evita travar a UI caso a requisição falhe
+  }
+}
+
 async function scrollToBottom() {
   await nextTick();
   if (messagesBox.value) {
@@ -101,6 +109,7 @@ function isOwnMessage(msg) {
 async function fetchRooms() {
   const { data } = await api.get("/chat/rooms/");
   rooms.value = data;
+  unreadRoomIds.value = data.filter((r) => r.has_unread).map((r) => r.id);
 }
 
 async function connectRoomSocket(roomId) {
@@ -136,6 +145,9 @@ async function connectRoomSocket(roomId) {
       markUnread(roomId);
     } else if (isCurrentRoom && !document.hidden) {
       clearUnread(roomId);
+      if (!isOwn) {
+        await markRoomAsReadOnServer(roomId);
+      }
     }
   };
 
@@ -216,6 +228,7 @@ async function selectRoom(room) {
 
   activeRoom.value = targetRoom;
   clearUnread(targetRoom.id);
+  await markRoomAsReadOnServer(targetRoom.id);
 
   const existingSock = socketsByRoom.get(targetRoom.id);
   wsStatus.value =
@@ -238,9 +251,10 @@ function sendMessage() {
   newMessage.value = "";
 }
 
-function handleVisibilityChange() {
+async function handleVisibilityChange() {
   if (!document.hidden && activeRoom.value) {
     clearUnread(activeRoom.value.id);
+    await markRoomAsReadOnServer(activeRoom.value.id);
   }
 }
 
