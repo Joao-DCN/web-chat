@@ -505,9 +505,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-screen bg-slate-100 text-slate-800">
+  <div class="flex h-screen bg-slate-100 text-slate-800 overflow-hidden">
     <!-- Barra lateral -->
-    <aside class="w-80 bg-white border-r border-slate-200 p-4 flex flex-col gap-3.5">
+    <aside class="w-80 shrink-0 bg-white border-r border-slate-200 p-4 flex flex-col gap-3.5 overflow-hidden">
       <!-- Perfil + ID compartilhável -->
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 gap-2">
         <div class="min-w-0">
@@ -567,32 +567,32 @@ onBeforeUnmount(() => {
 
       <!-- Aba SALAS -->
       <template v-if="activeTab === 'rooms'">
-        <form @submit.prevent="createRoom" class="flex gap-2">
+        <form @submit.prevent="createRoom" class="flex gap-2 min-w-0">
           <input
             v-model="newRoomName"
             type="text"
             placeholder="Nova sala..."
-            class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            class="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <button
             type="submit"
-            class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer"
+            class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer shrink-0"
           >
             +
           </button>
         </form>
 
-        <form @submit.prevent="joinRoomById" class="flex gap-2">
+        <form @submit.prevent="joinRoomById" class="flex gap-2 min-w-0">
           <input
             v-model="joinRoomId"
             type="number"
             min="1"
             placeholder="ID da sala..."
-            class="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            class="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <button
             type="submit"
-            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition cursor-pointer"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition cursor-pointer shrink-0"
           >
             Entrar
           </button>
@@ -601,13 +601,13 @@ onBeforeUnmount(() => {
           {{ joinError }}
         </p>
 
-        <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1">
+        <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1 min-w-0">
           <button
             v-for="room in sortedRooms"
             :key="room.id"
             @click="selectRoom(room)"
             :class="[
-              'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2',
+              'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2 min-w-0',
               activeRoom?.id === room.id
                 ? 'bg-blue-50 border-blue-300 text-blue-950'
                 : hasUnread(room.id)
@@ -617,8 +617,8 @@ onBeforeUnmount(() => {
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800',
             ]"
           >
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 min-w-0">
                 <span class="text-sm font-medium truncate">
                   <template v-if="!room.is_direct">
                     <span class="text-slate-400">#{{ room.id }}</span> —
@@ -655,24 +655,24 @@ onBeforeUnmount(() => {
 
       <!-- Aba CONTATOS -->
       <template v-else>
-        <form @submit.prevent="addContact" class="flex flex-col gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+        <form @submit.prevent="addContact" class="flex flex-col gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200 min-w-0">
           <input
             v-model="contactUserId"
             type="number"
             min="1"
             placeholder="ID do usuário..."
-            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            class="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          <div class="flex gap-2">
+          <div class="flex items-center gap-2 min-w-0">
             <input
               v-model="contactAlias"
               type="text"
               placeholder="Como salvar o nome..."
-              class="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              class="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button
               type="submit"
-              class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer shrink-0"
+              class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer shrink-0 whitespace-nowrap"
             >
               Salvar
             </button>
@@ -683,30 +683,30 @@ onBeforeUnmount(() => {
           {{ contactError }}
         </p>
 
-        <div class="flex flex-col gap-2 overflow-y-auto flex-1 pr-1">
+        <div class="flex flex-col gap-2 overflow-y-auto flex-1 pr-1 min-w-0">
           <div
             v-for="item in contacts"
             :key="item.id"
-            class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex flex-col gap-2"
+            class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex flex-col gap-2 min-w-0"
           >
             <template v-if="editingContactId === item.contact.id">
               <input
                 v-model="editingAlias"
                 type="text"
-                class="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                class="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <div class="flex justify-end gap-1.5">
+              <div class="flex justify-end gap-1.5 flex-wrap">
                 <button
                   type="button"
                   @click="cancelEditContact"
-                  class="text-xs px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 cursor-pointer"
+                  class="text-xs px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 cursor-pointer shrink-0"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   @click="saveContactAlias(item.contact.id)"
-                  class="text-xs px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
+                  class="text-xs px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer shrink-0"
                 >
                   Salvar nome
                 </button>
@@ -714,19 +714,19 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else>
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
+              <div class="flex items-start justify-between gap-2 min-w-0">
+                <div class="min-w-0 flex-1">
                   <div class="text-sm font-semibold text-slate-800 truncate">
                     {{ item.alias }}
                   </div>
-                  <div class="text-[11px] text-slate-500">
+                  <div class="text-[11px] text-slate-500 truncate">
                     @{{ item.contact.username }} · <span class="font-mono">#{{ item.contact.id }}</span>
                   </div>
                 </div>
                 <button
                   type="button"
                   @click="openDirectRoom(item.contact.id)"
-                  class="text-xs px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition cursor-pointer shrink-0"
+                  class="text-xs px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   Conversar
                 </button>
@@ -736,14 +736,14 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   @click="startEditContact(item)"
-                  class="text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                  class="text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer shrink-0"
                 >
                   Editar nome
                 </button>
                 <button
                   type="button"
                   @click="deleteContact(item.contact.id)"
-                  class="text-[11px] text-red-600 hover:text-red-700 cursor-pointer"
+                  class="text-[11px] text-red-600 hover:text-red-700 cursor-pointer shrink-0"
                 >
                   Excluir
                 </button>
@@ -759,11 +759,11 @@ onBeforeUnmount(() => {
     </aside>
 
     <!-- Área principal de mensagens -->
-    <section class="flex-1 flex flex-col bg-slate-50">
+    <section class="flex-1 min-w-0 flex flex-col bg-slate-50 overflow-hidden">
       <template v-if="activeRoom">
-        <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
+        <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex items-start justify-between gap-4 min-w-0">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 min-w-0">
               <h2 class="text-base font-semibold text-slate-800 truncate">
                 <template v-if="!activeRoom.is_direct">
                   <span class="text-slate-400">#{{ activeRoom.id }}</span> —
@@ -778,8 +778,8 @@ onBeforeUnmount(() => {
               </span>
             </div>
 
-            <div v-if="activeRoom.is_direct && activeRoom.other_user" class="flex items-center gap-2 mt-1 flex-wrap">
-              <span class="text-[11px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+            <div v-if="activeRoom.is_direct && activeRoom.other_user" class="flex items-center gap-2 mt-1.5 flex-wrap min-w-0">
+              <span class="text-[11px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded shrink-0">
                 Contato ID #{{ activeRoom.other_user.id }} (@{{ activeRoom.other_user.username }})
               </span>
 
@@ -787,28 +787,28 @@ onBeforeUnmount(() => {
                 v-if="!showQuickAliasForm"
                 type="button"
                 @click="openQuickAliasEditor"
-                class="text-[11px] text-blue-600 hover:underline cursor-pointer"
+                class="text-[11px] text-blue-600 hover:underline cursor-pointer shrink-0"
               >
                 {{ findContactByUserId(activeRoom.other_user.id) ? "Renomear contato" : "Salvar como contato" }}
               </button>
 
-              <form v-else @submit.prevent="saveQuickAlias" class="flex items-center gap-1.5">
+              <form v-else @submit.prevent="saveQuickAlias" class="flex items-center gap-1.5 flex-wrap min-w-0">
                 <input
                   v-model="quickAliasInput"
                   type="text"
                   placeholder="Nome para o contato..."
-                  class="text-xs border border-slate-300 rounded px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  class="w-40 max-w-full min-w-0 text-xs border border-slate-300 rounded px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
                 <button
                   type="submit"
-                  class="text-[11px] px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                  class="text-[11px] px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   Salvar
                 </button>
                 <button
                   type="button"
                   @click="showQuickAliasForm = false"
-                  class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   Cancelar
                 </button>
@@ -818,7 +818,7 @@ onBeforeUnmount(() => {
 
           <span
             :class="[
-              'text-xs font-medium px-2.5 py-1 rounded-full shrink-0',
+              'text-xs font-medium px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap',
               wsStatus === 'conectado'
                 ? 'bg-emerald-100 text-emerald-700'
                 : 'bg-amber-100 text-amber-800',
@@ -854,17 +854,17 @@ onBeforeUnmount(() => {
 
         <form
           @submit.prevent="sendMessage"
-          class="bg-white border-t border-slate-200 px-6 py-3.5 flex gap-2"
+          class="bg-white border-t border-slate-200 px-6 py-3.5 flex gap-2 min-w-0"
         >
           <input
             v-model="newMessage"
             type="text"
             placeholder="Digite uma mensagem..."
-            class="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            class="flex-1 min-w-0 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <button
             type="submit"
-            class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer"
+            class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer shrink-0"
           >
             Enviar
           </button>
