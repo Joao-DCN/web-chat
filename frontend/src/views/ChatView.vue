@@ -38,6 +38,25 @@ let manualClose = false;
 
 const unreadSet = computed(() => new Set(unreadRoomIds.value));
 
+function getRoomActivityTime(room) {
+  const raw = room.last_activity_at || room.created_at;
+  const parsed = raw ? Date.parse(raw) : 0;
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+const sortedRooms = computed(() => {
+  return [...rooms.value].sort(
+    (a, b) => getRoomActivityTime(b) - getRoomActivityTime(a)
+  );
+});
+
+function touchRoomActivity(roomId, timestamp = null) {
+  const isoTime = timestamp || new Date().toISOString();
+  rooms.value = rooms.value.map((room) =>
+    room.id === roomId ? { ...room, last_activity_at: isoTime } : room
+  );
+}
+
 function hasUnread(roomId) {
   return unreadSet.value.has(roomId);
 }
@@ -333,6 +352,8 @@ async function connectRoomSocket(roomId) {
     const isCurrentRoom = activeRoom.value?.id === roomId;
     const isOwn = payload.sender?.username === currentUser.value;
 
+    touchRoomActivity(roomId, payload.created_at);
+
     if (isCurrentRoom) {
       messages.value.push(payload);
       await scrollToBottom();
@@ -447,6 +468,7 @@ function sendMessage() {
   const sock = socketsByRoom.get(activeRoom.value.id);
   if (!sock || sock.readyState !== WebSocket.OPEN) return;
   sock.send(JSON.stringify({ content: text }));
+  touchRoomActivity(activeRoom.value.id);
   newMessage.value = "";
 }
 
@@ -471,8 +493,8 @@ onMounted(async () => {
   await fetchMe();
   await Promise.all([fetchRooms(), fetchContacts()]);
   await syncRoomSockets();
-  if (rooms.value.length > 0) {
-    await selectRoom(rooms.value[0]);
+  if (sortedRooms.value.length > 0) {
+    await selectRoom(sortedRooms.value[0]);
   }
 });
 
@@ -581,7 +603,7 @@ onBeforeUnmount(() => {
 
         <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1">
           <button
-            v-for="room in rooms"
+            v-for="room in sortedRooms"
             :key="room.id"
             @click="selectRoom(room)"
             :class="[
