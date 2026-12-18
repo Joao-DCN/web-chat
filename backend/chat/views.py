@@ -141,9 +141,7 @@ class RoomListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         return (
-            Room.objects.filter(
-                Q(is_direct=False) | Q(participants=self.request.user)
-            )
+            Room.objects.filter(participants=self.request.user)
             .distinct()
             .annotate(
                 last_activity_at=Coalesce(Max("messages__created_at"), "created_at")
