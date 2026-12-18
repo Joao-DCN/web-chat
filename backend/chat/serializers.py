@@ -6,6 +6,37 @@ from .models import Contact, Message, Room, RoomReadState
 User = get_user_model()
 
 
+class RegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=6)
+    password_confirm = serializers.CharField(write_only=True, min_length=6)
+
+    class Meta:
+        model = User
+        fields = ("id", "username", "password", "password_confirm")
+
+    def validate_username(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("O nome de usuário não pode ficar vazio.")
+        if User.objects.filter(username__iexact=cleaned).exists():
+            raise serializers.ValidationError("Este nome de usuário já está em uso.")
+        return cleaned
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs["password_confirm"]:
+            raise serializers.ValidationError({"password_confirm": "As senhas não coincidem."})
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop("password_confirm")
+        username = validated_data["username"].strip()
+        user = User.objects.create_user(
+            username=username,
+            password=validated_data["password"],
+        )
+        return user
+
+
 class UserSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = User

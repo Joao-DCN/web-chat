@@ -11,11 +11,17 @@ from .models import Contact, Message, Room, RoomReadState
 from .serializers import (
     ContactSerializer,
     MessageSerializer,
+    RegisterSerializer,
     RoomSerializer,
     UserSummarySerializer,
 )
 
 User = get_user_model()
+
+
+class RegisterView(generics.CreateAPIView):
+    serializer_class = RegisterSerializer
+    permission_classes = [permissions.AllowAny]
 
 
 class MeView(APIView):

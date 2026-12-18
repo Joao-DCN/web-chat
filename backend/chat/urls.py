@@ -5,6 +5,7 @@ from .views import (
     ContactListCreateView,
     DirectRoomCreateView,
     MeView,
+    RegisterView,
     RoomJoinView,
     RoomListCreateView,
     RoomMarkReadView,
@@ -13,6 +14,7 @@ from .views import (
 
 urlpatterns = [
     path("me/", MeView.as_view(), name="chat-me"),
+    path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("contacts/", ContactListCreateView.as_view(), name="contact-list-create"),
     path("contacts/<int:contact_id>/", ContactDetailView.as_view(), name="contact-detail"),
     path("rooms/", RoomListCreateView.as_view(), name="room-list-create"),
