@@ -527,9 +527,6 @@ onMounted(async () => {
   await fetchMe();
   await Promise.all([fetchRooms(), fetchContacts()]);
   await syncRoomSockets();
-  if (sortedRooms.value.length > 0) {
-    await selectRoom(sortedRooms.value[0]);
-  }
 });
 
 onBeforeUnmount(() => {
