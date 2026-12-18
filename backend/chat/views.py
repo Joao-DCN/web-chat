@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -126,7 +126,7 @@ class RoomMarkReadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, room_id):
-        room = get_object_or_404(Room, id=room_id)
+        room = get_object_or_404(Room, id=room_id, participants=request.user)
         RoomReadState.objects.update_or_create(
             room=room,
             user=request.user,
@@ -141,7 +141,11 @@ class RoomListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         return (
-            Room.objects.annotate(
+            Room.objects.filter(
+                Q(is_direct=False) | Q(participants=self.request.user)
+            )
+            .distinct()
+            .annotate(
                 last_activity_at=Coalesce(Max("messages__created_at"), "created_at")
             )
             .prefetch_related("participants")
@@ -167,6 +171,11 @@ class RoomJoinView(APIView):
 
     def post(self, request, room_id):
         room = get_object_or_404(Room, pk=room_id)
+        if room.is_direct and not room.participants.filter(pk=request.user.pk).exists():
+            return Response(
+                {"detail": "Você não pode entrar em uma sala particular."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         room.participants.add(request.user)
         serializer = RoomSerializer(room, context={"request": request})
         return Response(serializer.data, status=status.HTTP_200_OK)
