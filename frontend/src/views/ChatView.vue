@@ -72,6 +72,22 @@ const sortedRooms = computed(() => {
   );
 });
 
+const typingByRoom = ref({});
+let typingTimeout = null;
+let isTypingSent = false;
+
+const activeRoomTypingText = computed(() => {
+  const roomId = activeRoom.value?.id;
+  if (!roomId) return "";
+
+  const roomTypers = typingByRoom.value[roomId] || {};
+  const names = Object.values(roomTypers);
+
+  if (names.length === 0) return "";
+  if (names.length === 1) return `${names[0]} está digitando...`;
+  return `${names.join(", ")} estão digitando...`;
+});
+
 function touchRoomActivity(roomId, timestamp = null) {
   const isoTime = timestamp || new Date().toISOString();
   rooms.value = rooms.value.map((room) =>
@@ -126,8 +142,70 @@ function closeRoomSocket(roomId) {
   }
 }
 
+function setRoomTyping(roomId, userId, username, isTyping) {
+  if (!roomId || !userId || userId === currentUserId.value) return;
+
+  const currentMap = { ...(typingByRoom.value[roomId] || {}) };
+  if (isTyping) {
+    currentMap[userId] = username;
+  } else {
+    delete currentMap[userId];
+  }
+
+  typingByRoom.value = {
+    ...typingByRoom.value,
+    [roomId]: currentMap,
+  };
+}
+
+function clearRoomTyping(roomId) {
+  if (!roomId || !typingByRoom.value[roomId]) return;
+  const next = { ...typingByRoom.value };
+  delete next[roomId];
+  typingByRoom.value = next;
+}
+
+function sendTypingStatus(roomId, isTyping) {
+  if (!roomId) return;
+  const socket = socketsByRoom.get(roomId);
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(
+      JSON.stringify({
+        type: "typing",
+        is_typing: isTyping,
+      })
+    );
+  }
+}
+
+function stopTyping(roomId = activeRoom.value?.id) {
+  clearTimeout(typingTimeout);
+  typingTimeout = null;
+
+  if (isTypingSent && roomId) {
+    sendTypingStatus(roomId, false);
+  }
+  isTypingSent = false;
+}
+
+function handleTypingInput() {
+  const roomId = activeRoom.value?.id;
+  if (!roomId) return;
+
+  if (!isTypingSent) {
+    isTypingSent = true;
+    sendTypingStatus(roomId, true);
+  }
+
+  clearTimeout(typingTimeout);
+  typingTimeout = setTimeout(() => {
+    stopTyping(roomId);
+  }, 2000);
+}
+
 function closeAllSockets() {
   manualClose = true;
+  stopTyping();
   for (const roomId of Array.from(socketsByRoom.keys())) {
     closeRoomSocket(roomId);
   }
@@ -371,6 +449,17 @@ async function connectRoomSocket(roomId) {
 
   sock.onmessage = async (event) => {
     const payload = JSON.parse(event.data);
+
+    if (payload.type === "typing") {
+      setRoomTyping(
+        roomId,
+        payload.user_id,
+        payload.username,
+        Boolean(payload.is_typing)
+      );
+      return;
+    }
+
     const isCurrentRoom = activeRoom.value?.id === roomId;
     const isOwn = payload.sender?.username === currentUser.value;
 
@@ -391,7 +480,7 @@ async function connectRoomSocket(roomId) {
     }
   };
 
-  sock.onerror = () => {};
+  sock.onerror = () => { };
 
   sock.onclose = (event) => {
     socketsByRoom.delete(roomId);
@@ -456,6 +545,11 @@ async function joinRoomById() {
 }
 
 async function selectRoom(room) {
+  const previousRoomId = activeRoom.value?.id;
+  if (previousRoomId && previousRoomId !== room.id) {
+    stopTyping(previousRoomId);
+  }
+
   joinError.value = "";
   showQuickAliasForm.value = false;
   quickAliasInput.value = "";
@@ -487,10 +581,12 @@ async function selectRoom(room) {
 function sendMessage() {
   const text = newMessage.value.trim();
   if (!text || !activeRoom.value) return;
-  const sock = socketsByRoom.get(activeRoom.value.id);
+  const roomId = activeRoom.value.id;
+  const sock = socketsByRoom.get(roomId);
   if (!sock || sock.readyState !== WebSocket.OPEN) return;
   sock.send(JSON.stringify({ content: text }));
-  touchRoomActivity(activeRoom.value.id);
+  stopTyping(roomId);
+  touchRoomActivity(roomId);
   newMessage.value = "";
 }
 
@@ -543,7 +639,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="flex h-screen bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 overflow-hidden">
     <!-- Barra lateral -->
-    <aside class="w-80 shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3.5 overflow-hidden">
+    <aside
+      class="w-80 shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3.5 overflow-hidden">
       <!-- Perfil + ID compartilhável -->
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 gap-2">
         <div class="min-w-0">
@@ -552,23 +649,19 @@ onBeforeUnmount(() => {
             <strong class="text-sm font-semibold truncate">{{ currentUser }}</strong>
           </div>
           <div v-if="currentUserId" class="flex items-center gap-1.5 mt-1">
-            <span class="text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded">
+            <span
+              class="text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded">
               ID #{{ currentUserId }}
             </span>
-            <button
-              type="button"
-              @click="copyMyId"
-              class="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-            >
+            <button type="button" @click="copyMyId"
+              class="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">
               {{ copiedId ? "Copiado!" : "Copiar" }}
             </button>
           </div>
         </div>
 
-        <button
-          @click="logout"
-          class="text-xs px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
-        >
+        <button @click="logout"
+          class="text-xs px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer shrink-0">
           Sair
         </button>
       </div>
@@ -578,41 +671,30 @@ onBeforeUnmount(() => {
         <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">
           Tema
         </span>
-        <div class="grid grid-cols-3 gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200/70 dark:border-slate-700">
-          <button
-            type="button"
-            @click="setTheme('system')"
-            :class="[
-              'px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer',
-              themeMode === 'system'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
-            ]"
-          >
+        <div
+          class="grid grid-cols-3 gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200/70 dark:border-slate-700">
+          <button type="button" @click="setTheme('system')" :class="[
+            'px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer',
+            themeMode === 'system'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+          ]">
             Auto
           </button>
-          <button
-            type="button"
-            @click="setTheme('light')"
-            :class="[
-              'px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer',
-              themeMode === 'light'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
-            ]"
-          >
+          <button type="button" @click="setTheme('light')" :class="[
+            'px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer',
+            themeMode === 'light'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+          ]">
             Claro
           </button>
-          <button
-            type="button"
-            @click="setTheme('dark')"
-            :class="[
-              'px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer',
-              themeMode === 'dark'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
-            ]"
-          >
+          <button type="button" @click="setTheme('dark')" :class="[
+            'px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer',
+            themeMode === 'dark'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+          ]">
             Escuro
           </button>
         </div>
@@ -620,28 +702,20 @@ onBeforeUnmount(() => {
 
       <!-- Abas Salas / Contatos -->
       <div class="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-        <button
-          type="button"
-          @click="activeTab = 'rooms'"
-          :class="[
-            'py-1.5 text-xs font-medium rounded-md transition cursor-pointer',
-            activeTab === 'rooms'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
-          ]"
-        >
+        <button type="button" @click="activeTab = 'rooms'" :class="[
+          'py-1.5 text-xs font-medium rounded-md transition cursor-pointer',
+          activeTab === 'rooms'
+            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+        ]">
           Salas
         </button>
-        <button
-          type="button"
-          @click="activeTab = 'contacts'"
-          :class="[
-            'py-1.5 text-xs font-medium rounded-md transition cursor-pointer',
-            activeTab === 'contacts'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
-          ]"
-        >
+        <button type="button" @click="activeTab = 'contacts'" :class="[
+          'py-1.5 text-xs font-medium rounded-md transition cursor-pointer',
+          activeTab === 'contacts'
+            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+        ]">
           Contatos ({{ contacts.length }})
         </button>
       </div>
@@ -649,32 +723,19 @@ onBeforeUnmount(() => {
       <!-- Aba SALAS -->
       <template v-if="activeTab === 'rooms'">
         <form @submit.prevent="createRoom" class="flex gap-2 min-w-0">
-          <input
-            v-model="newRoomName"
-            type="text"
-            placeholder="Nova sala..."
-            class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <button
-            type="submit"
-            class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer shrink-0"
-          >
+          <input v-model="newRoomName" type="text" placeholder="Nova sala..."
+            class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <button type="submit"
+            class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer shrink-0">
             +
           </button>
         </form>
 
         <form @submit.prevent="joinRoomById" class="flex gap-2 min-w-0">
-          <input
-            v-model="joinRoomId"
-            type="number"
-            min="1"
-            placeholder="ID da sala..."
-            class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <button
-            type="submit"
-            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-sm font-medium transition cursor-pointer shrink-0"
-          >
+          <input v-model="joinRoomId" type="number" min="1" placeholder="ID da sala..."
+            class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <button type="submit"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-sm font-medium transition cursor-pointer shrink-0">
             Entrar
           </button>
         </form>
@@ -683,21 +744,16 @@ onBeforeUnmount(() => {
         </p>
 
         <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 pr-1 min-w-0">
-          <button
-            v-for="room in sortedRooms"
-            :key="room.id"
-            @click="selectRoom(room)"
-            :class="[
-              'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2 min-w-0',
-              activeRoom?.id === room.id
-                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 text-blue-950 dark:text-blue-100'
-                : hasUnread(room.id)
-                  ? 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-100'
-                  : room.is_direct
-                    ? 'bg-indigo-50/60 hover:bg-indigo-100/70 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800/70 text-slate-800 dark:text-slate-100'
-                    : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100',
-            ]"
-          >
+          <button v-for="room in sortedRooms" :key="room.id" @click="selectRoom(room)" :class="[
+            'text-left p-2.5 rounded-lg border transition cursor-pointer flex items-center justify-between gap-2 min-w-0',
+            activeRoom?.id === room.id
+              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 text-blue-950 dark:text-blue-100'
+              : hasUnread(room.id)
+                ? 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-100'
+                : room.is_direct
+                  ? 'bg-indigo-50/60 hover:bg-indigo-100/70 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800/70 text-slate-800 dark:text-slate-100'
+                  : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100',
+          ]">
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="text-sm font-medium truncate">
@@ -706,10 +762,8 @@ onBeforeUnmount(() => {
                   </template>
                   {{ room.name }}
                 </span>
-                <span
-                  v-if="room.is_direct"
-                  class="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 shrink-0"
-                >
+                <span v-if="room.is_direct"
+                  class="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 shrink-0">
                   Particular
                 </span>
               </div>
@@ -725,36 +779,23 @@ onBeforeUnmount(() => {
                 </template>
               </div>
             </div>
-            <span
-              v-if="hasUnread(room.id) && activeRoom?.id !== room.id"
-              class="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0"
-              title="Nova mensagem não visualizada"
-            ></span>
+            <span v-if="hasUnread(room.id) && activeRoom?.id !== room.id"
+              class="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0" title="Nova mensagem não visualizada"></span>
           </button>
         </div>
       </template>
 
       <!-- Aba CONTATOS -->
       <template v-else>
-        <form @submit.prevent="addContact" class="flex flex-col gap-2 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 min-w-0">
-          <input
-            v-model="contactUserId"
-            type="number"
-            min="1"
-            placeholder="ID do usuário..."
-            class="w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
+        <form @submit.prevent="addContact"
+          class="flex flex-col gap-2 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 min-w-0">
+          <input v-model="contactUserId" type="number" min="1" placeholder="ID do usuário..."
+            class="w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
           <div class="flex items-center gap-2 min-w-0">
-            <input
-              v-model="contactAlias"
-              type="text"
-              placeholder="Como salvar o nome..."
-              class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <button
-              type="submit"
-              class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer shrink-0 whitespace-nowrap"
-            >
+            <input v-model="contactAlias" type="text" placeholder="Como salvar o nome..."
+              class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <button type="submit"
+              class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer shrink-0 whitespace-nowrap">
               Salvar
             </button>
           </div>
@@ -765,30 +806,18 @@ onBeforeUnmount(() => {
         </p>
 
         <div class="flex flex-col gap-2 overflow-y-auto flex-1 pr-1 min-w-0">
-          <div
-            v-for="item in contacts"
-            :key="item.id"
-            class="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 flex flex-col gap-2 min-w-0"
-          >
+          <div v-for="item in contacts" :key="item.id"
+            class="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 flex flex-col gap-2 min-w-0">
             <template v-if="editingContactId === item.contact.id">
-              <input
-                v-model="editingAlias"
-                type="text"
-                class="w-full min-w-0 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+              <input v-model="editingAlias" type="text"
+                class="w-full min-w-0 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               <div class="flex justify-end gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  @click="cancelEditContact"
-                  class="text-xs px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                >
+                <button type="button" @click="cancelEditContact"
+                  class="text-xs px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0">
                   Cancelar
                 </button>
-                <button
-                  type="button"
-                  @click="saveContactAlias(item.contact.id)"
-                  class="text-xs px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer shrink-0"
-                >
+                <button type="button" @click="saveContactAlias(item.contact.id)"
+                  class="text-xs px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer shrink-0">
                   Salvar nome
                 </button>
               </div>
@@ -804,28 +833,20 @@ onBeforeUnmount(() => {
                     @{{ item.contact.username }} · <span class="font-mono">#{{ item.contact.id }}</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  @click="openDirectRoom(item.contact.id)"
-                  class="text-xs px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition cursor-pointer shrink-0 whitespace-nowrap"
-                >
+                <button type="button" @click="openDirectRoom(item.contact.id)"
+                  class="text-xs px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition cursor-pointer shrink-0 whitespace-nowrap">
                   Conversar
                 </button>
               </div>
 
-              <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
-                <button
-                  type="button"
-                  @click="startEditContact(item)"
-                  class="text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer shrink-0"
-                >
+              <div
+                class="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                <button type="button" @click="startEditContact(item)"
+                  class="text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer shrink-0">
                   Editar nome
                 </button>
-                <button
-                  type="button"
-                  @click="deleteContact(item.contact.id)"
-                  class="text-[11px] text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 cursor-pointer shrink-0"
-                >
+                <button type="button" @click="deleteContact(item.contact.id)"
+                  class="text-[11px] text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 cursor-pointer shrink-0">
                   Excluir
                 </button>
               </div>
@@ -842,7 +863,8 @@ onBeforeUnmount(() => {
     <!-- Área principal de mensagens -->
     <section class="flex-1 min-w-0 flex flex-col bg-slate-50 dark:bg-slate-950/60 overflow-hidden">
       <template v-if="activeRoom">
-        <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 py-3.5 flex items-start justify-between gap-4 min-w-0">
+        <header
+          class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 py-3.5 flex items-start justify-between gap-4 min-w-0">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
               <h2 class="text-base font-semibold text-slate-800 dark:text-slate-100 truncate">
@@ -851,105 +873,79 @@ onBeforeUnmount(() => {
                 </template>
                 {{ activeRoom.name }}
               </h2>
-              <span
-                v-if="activeRoom.is_direct"
-                class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 shrink-0"
-              >
+              <span v-if="activeRoom.is_direct"
+                class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 shrink-0">
                 Conversa particular
               </span>
             </div>
 
-            <div v-if="activeRoom.is_direct && activeRoom.other_user" class="flex items-center gap-2 mt-1.5 flex-wrap min-w-0">
-              <span class="text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded shrink-0">
+            <div v-if="activeRoom.is_direct && activeRoom.other_user"
+              class="flex items-center gap-2 mt-1.5 flex-wrap min-w-0">
+              <span
+                class="text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded shrink-0">
                 Contato ID #{{ activeRoom.other_user.id }} (@{{ activeRoom.other_user.username }})
               </span>
 
-              <button
-                v-if="!showQuickAliasForm"
-                type="button"
-                @click="openQuickAliasEditor"
-                class="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0"
-              >
+              <button v-if="!showQuickAliasForm" type="button" @click="openQuickAliasEditor"
+                class="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0">
                 {{ findContactByUserId(activeRoom.other_user.id) ? "Renomear contato" : "Salvar como contato" }}
               </button>
 
               <form v-else @submit.prevent="saveQuickAlias" class="flex items-center gap-1.5 flex-wrap min-w-0">
-                <input
-                  v-model="quickAliasInput"
-                  type="text"
-                  placeholder="Nome para o contato..."
-                  class="w-40 max-w-full min-w-0 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <button
-                  type="submit"
-                  class="text-[11px] px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 cursor-pointer shrink-0 whitespace-nowrap"
-                >
+                <input v-model="quickAliasInput" type="text" placeholder="Nome para o contato..."
+                  class="w-40 max-w-full min-w-0 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500" />
+                <button type="submit"
+                  class="text-[11px] px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 cursor-pointer shrink-0 whitespace-nowrap">
                   Salvar
                 </button>
-                <button
-                  type="button"
-                  @click="showQuickAliasForm = false"
-                  class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0 whitespace-nowrap"
-                >
+                <button type="button" @click="showQuickAliasForm = false"
+                  class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0 whitespace-nowrap">
                   Cancelar
                 </button>
               </form>
             </div>
           </div>
 
-          <span
-            :class="[
-              'text-xs font-medium px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap',
-              wsStatus === 'conectado'
-                ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300',
-            ]"
-          >
+          <span :class="[
+            'text-xs font-medium px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap',
+            wsStatus === 'conectado'
+              ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300',
+          ]">
             WS: {{ wsStatus }}
           </span>
         </header>
 
-        <div
-          ref="messagesBox"
-          class="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-2.5"
-        >
-          <div
-            v-for="msg in messages"
-            :key="msg.id"
-            :class="[
-              'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs',
-              isOwnMessage(msg)
-                ? 'self-end bg-blue-600 text-white rounded-br-xs'
-                : 'self-start bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-bl-xs',
-            ]"
-          >
-            <div
-              v-if="!isOwnMessage(msg)"
-              class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5"
-            >
+        <div ref="messagesBox" class="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-2.5">
+          <div v-for="msg in messages" :key="msg.id" :class="[
+            'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs',
+            isOwnMessage(msg)
+              ? 'self-end bg-blue-600 text-white rounded-br-xs'
+              : 'self-start bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-bl-xs',
+          ]">
+            <div v-if="!isOwnMessage(msg)" class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
               {{ msg.sender?.username }}
             </div>
             <div class="break-words">{{ msg.content }}</div>
           </div>
         </div>
 
-        <form
-          @submit.prevent="sendMessage"
-          class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-6 py-3.5 flex gap-2 min-w-0"
-        >
-          <input
-            v-model="newMessage"
-            type="text"
-            placeholder="Digite uma mensagem..."
-            class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <button
-            type="submit"
-            class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer shrink-0"
-          >
-            Enviar
-          </button>
-        </form>
+        <div class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col">
+          <p v-if="activeRoomTypingText"
+            class="px-6 pt-2 text-xs italic text-slate-500 dark:text-slate-400">
+            {{ activeRoomTypingText }}
+          </p>
+
+          <form @submit.prevent="sendMessage" class="px-6 py-3 flex gap-2 min-w-0">
+            <input v-model="newMessage" @input="handleTypingInput" @keydown.enter.prevent="sendMessage" type="text"
+              placeholder="Digite uma mensagem..."
+              class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <button type="submit"
+              class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition cursor-pointer shrink-0">
+              Enviar
+            </button>
+          </form>
+        </div>
       </template>
 
       <div v-else class="m-auto text-sm text-slate-500 dark:text-slate-400">
