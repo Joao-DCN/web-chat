@@ -7,6 +7,7 @@ from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .consumers import get_online_user_ids
 from .models import Contact, Message, Room, RoomReadState
 from .serializers import (
     ContactSerializer,
@@ -177,3 +178,28 @@ class RoomJoinView(APIView):
         room.participants.add(request.user)
         serializer = RoomSerializer(room, context={"request": request})
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class PresenceStatusView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        raw_ids = request.query_params.get("ids", "")
+        user_ids = []
+
+        for part in raw_ids.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                uid = int(part)
+                if uid > 0:
+                    user_ids.append(uid)
+            except ValueError:
+                continue
+
+        if not user_ids:
+            return Response({"online_user_ids": []}, status=status.HTTP_200_OK)
+
+        online_ids = sorted(get_online_user_ids(user_ids))
+        return Response({"online_user_ids": online_ids}, status=status.HTTP_200_OK)

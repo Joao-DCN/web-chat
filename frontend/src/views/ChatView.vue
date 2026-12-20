@@ -57,6 +57,7 @@ const socketsByRoom = new Map();
 const reconnectTimers = new Map();
 const reconnectAttemptsByRoom = new Map();
 let manualClose = false;
+let presenceHeartbeatTimer = null;
 
 const unreadSet = computed(() => new Set(unreadRoomIds.value));
 
@@ -87,6 +88,74 @@ const activeRoomTypingText = computed(() => {
   if (names.length === 1) return `${names[0]} está digitando...`;
   return `${names.join(", ")} estão digitando...`;
 });
+
+const onlineUserIds = ref(new Set());
+
+function setUserOnline(userId, isOnline) {
+  if (!userId) return;
+  const next = new Set(onlineUserIds.value);
+  if (isOnline) {
+    next.add(userId);
+  } else {
+    next.delete(userId);
+  }
+  onlineUserIds.value = next;
+}
+
+function isUserOnline(userId) {
+  return Boolean(userId) && onlineUserIds.value.has(userId);
+}
+
+async function fetchPresenceForUsers(userIds) {
+  const cleanIds = [
+    ...new Set((userIds || []).map((id) => Number(id)).filter((id) => id > 0)),
+  ];
+  if (cleanIds.length === 0) return;
+
+  try {
+    const { data } = await api.get("/chat/presence/", {
+      params: { ids: cleanIds.join(",") },
+    });
+    const onlineSet = new Set(data.online_user_ids || []);
+    for (const id of cleanIds) {
+      setUserOnline(id, onlineSet.has(id));
+    }
+  } catch {
+    // Mantém estado atual em caso de falha transitória
+  }
+}
+
+async function refreshPresence() {
+  const ids = [
+    ...contacts.value.map((c) => c.contact?.id),
+    ...rooms.value
+      .filter((r) => r.is_direct && r.other_user?.id)
+      .map((r) => r.other_user.id),
+  ];
+  await fetchPresenceForUsers(ids);
+}
+
+function sendPresencePing() {
+  for (const sock of socketsByRoom.values()) {
+    if (sock && sock.readyState === WebSocket.OPEN) {
+      sock.send(JSON.stringify({ type: "ping" }));
+    }
+  }
+}
+
+function startPresenceHeartbeat() {
+  stopPresenceHeartbeat();
+  presenceHeartbeatTimer = setInterval(() => {
+    sendPresencePing();
+  }, 25000);
+}
+
+function stopPresenceHeartbeat() {
+  if (presenceHeartbeatTimer) {
+    clearInterval(presenceHeartbeatTimer);
+    presenceHeartbeatTimer = null;
+  }
+}
 
 function touchRoomActivity(roomId, timestamp = null) {
   const isoTime = timestamp || new Date().toISOString();
@@ -206,6 +275,7 @@ function handleTypingInput() {
 function closeAllSockets() {
   manualClose = true;
   stopTyping();
+  stopPresenceHeartbeat();
   for (const roomId of Array.from(socketsByRoom.keys())) {
     closeRoomSocket(roomId);
   }
@@ -213,6 +283,7 @@ function closeAllSockets() {
     clearTimeout(timer);
   }
   reconnectTimers.clear();
+  onlineUserIds.value = new Set();
   wsStatus.value = "desconectado";
 }
 
@@ -272,6 +343,7 @@ async function saveQuickAlias() {
     showQuickAliasForm.value = false;
     quickAliasInput.value = "";
     await Promise.all([fetchContacts(), fetchRooms()]);
+    await refreshPresence();
 
     const refreshed = rooms.value.find((r) => r.id === activeRoom.value.id);
     if (refreshed) activeRoom.value = refreshed;
@@ -349,6 +421,7 @@ async function addContact() {
     contactUserId.value = "";
     contactAlias.value = "";
     await fetchRooms();
+    await fetchPresenceForUsers([targetId]);
   } catch (err) {
     contactError.value = extractApiError(err, "Não foi possível salvar o contato.");
   }
@@ -445,10 +518,16 @@ async function connectRoomSocket(roomId) {
     if (activeRoom.value?.id === roomId) {
       wsStatus.value = "conectado";
     }
+    sock.send(JSON.stringify({ type: "ping" }));
   };
 
   sock.onmessage = async (event) => {
     const payload = JSON.parse(event.data);
+
+    if (payload.type === "presence") {
+      setUserOnline(payload.user_id, Boolean(payload.is_online));
+      return;
+    }
 
     if (payload.type === "typing") {
       setRoomTyping(
@@ -591,9 +670,13 @@ function sendMessage() {
 }
 
 async function handleVisibilityChange() {
-  if (!document.hidden && activeRoom.value) {
-    clearUnread(activeRoom.value.id);
-    await markRoomAsReadOnServer(activeRoom.value.id);
+  if (!document.hidden) {
+    sendPresencePing();
+    await refreshPresence();
+    if (activeRoom.value) {
+      clearUnread(activeRoom.value.id);
+      await markRoomAsReadOnServer(activeRoom.value.id);
+    }
   }
 }
 
@@ -622,7 +705,9 @@ onMounted(async () => {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   await fetchMe();
   await Promise.all([fetchRooms(), fetchContacts()]);
+  await refreshPresence();
   await syncRoomSockets();
+  startPresenceHeartbeat();
 });
 
 onBeforeUnmount(() => {
@@ -826,11 +911,20 @@ onBeforeUnmount(() => {
             <template v-else>
               <div class="flex items-start justify-between gap-2 min-w-0">
                 <div class="min-w-0 flex-1">
-                  <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
-                    {{ item.alias }}
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span :class="[
+                      'h-2 w-2 rounded-full shrink-0',
+                      isUserOnline(item.contact.id)
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400 dark:bg-slate-600',
+                    ]" :title="isUserOnline(item.contact.id) ? 'Online' : 'Offline'"></span>
+                    <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {{ item.alias }}
+                    </div>
                   </div>
-                  <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    @{{ item.contact.username }} · <span class="font-mono">#{{ item.contact.id }}</span>
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {{ isUserOnline(item.contact.id) ? "Online" : "Offline" }} · @{{ item.contact.username }} ·
+                    <span class="font-mono">#{{ item.contact.id }}</span>
                   </div>
                 </div>
                 <button type="button" @click="openDirectRoom(item.contact.id)"
@@ -866,7 +960,7 @@ onBeforeUnmount(() => {
         <header
           class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 py-3.5 flex items-start justify-between gap-4 min-w-0">
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 min-w-0">
+            <div class="flex items-center gap-2 min-w-0 flex-wrap">
               <h2 class="text-base font-semibold text-slate-800 dark:text-slate-100 truncate">
                 <template v-if="!activeRoom.is_direct">
                   <span class="text-slate-400 dark:text-slate-500">#{{ activeRoom.id }}</span> —
@@ -876,6 +970,20 @@ onBeforeUnmount(() => {
               <span v-if="activeRoom.is_direct"
                 class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 shrink-0">
                 Conversa particular
+              </span>
+              <span v-if="activeRoom.is_direct && activeRoom.other_user" :class="[
+                'inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full shrink-0',
+                isUserOnline(activeRoom.other_user.id)
+                  ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400',
+              ]">
+                <span :class="[
+                  'h-1.5 w-1.5 rounded-full',
+                  isUserOnline(activeRoom.other_user.id)
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-400 dark:bg-slate-500',
+                ]"></span>
+                {{ isUserOnline(activeRoom.other_user.id) ? "Online" : "Offline" }}
               </span>
             </div>
 
